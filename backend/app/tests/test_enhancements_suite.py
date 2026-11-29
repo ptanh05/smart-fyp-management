@@ -226,6 +226,16 @@ class DeferralFeedbackAndSignaturesTests(ClientEnhancementsBase):
         )
         self.assertEqual(forb.status_code, status.HTTP_403_FORBIDDEN)
 
+        # GĐ6: chưa có kết quả bảo vệ -> chưa được ký biên bản (409)
+        self.client.force_authenticate(user=members[0].user)
+        early = self.client.post(
+            f"/app/council/{council.id}/minutes-signatures/",
+            {"project_id": self.proj.id},
+            format="json",
+        )
+        self.assertEqual(early.status_code, status.HTTP_409_CONFLICT)
+        type(self.proj).objects.filter(pk=self.proj.pk).update(status="PASSED")
+
         # All 5 members sign -> reaches 5/5 & appears in live session
         for m in members:
             self.client.force_authenticate(user=m.user)

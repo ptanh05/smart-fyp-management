@@ -368,7 +368,7 @@ class UTCGraduationSystemTests(APITestCase):
             topic_title_vi="Bảo vệ ĐATN K62",
             supervisor_score=8.5,
             reviewer_score=8.0,
-            status="DEFENSE_READY"
+            status="DEFENDED"
         )
 
         # 1. Sup1 tries to grade his OWN student in Council -> MUST BE REJECTED
@@ -1254,6 +1254,11 @@ class UTCGraduationSystemTests(APITestCase):
             status="DEFENSE_READY"
         )
 
+        # Xếp lịch hội đồng chỉ dành cho giáo vụ/admin hoặc Chủ tịch/Thư ký hội đồng.
+        staff_user = CustomUser.objects.create_user(
+            username="admin_limit_check", password="password123", user_type="admin", is_staff=True
+        )
+        self.client.force_authenticate(user=staff_user)
         res_13 = self.client.post("/app/council/assign-project/", {
             "project_id": proj_13.id,
             "council_id": council.id
@@ -1277,16 +1282,16 @@ class UTCGraduationSystemTests(APITestCase):
             batch=self.batch,
             topic_category=self.topic_software,
             topic_title_vi="Đề tài bảo vệ chấm điểm",
-            status="DEFENSE_READY",
+            status="DEFENDING",
             council=council
         )
 
         score_payload = {
             "project_id": proj.id,
-            "score_presentation": 8.5,
-            "score_content": 9.0,
-            "score_qa": 8.0,
-            "score_demo": 9.0,
+            "score_presentation": 2.5,
+            "score_content": 2.5,
+            "score_qa": 1.8,
+            "score_demo": 1.7,
             "comments": "Đồ án tốt"
         }
 

@@ -1,4 +1,5 @@
 from . import views_features as vf
+from . import views_gd6 as gd6
 from django.urls import path
 from .views_group_management import (
     RecruitingGroupsAPIView,
@@ -691,6 +692,14 @@ urlpatterns = [
     # Phase 6: Minutes PDF & Final Grades Excel Export + Digital Signatures
     path("council/<int:council_id>/export-minutes-pdf/", CouncilMinutesPdfExportAPIView.as_view(), name="utc-council-export-minutes-pdf"),
     path("council/<int:council_id>/minutes-signatures/", DefenseMinutesSignAPIView.as_view(), name="utc-council-minutes-signatures"),
+    # GĐ6 mở rộng
+    path("council/projects/<int:project_id>/outcome/", gd6.CouncilProjectOutcomeAPIView.as_view(), name="gd6-council-outcome"),
+    path("council/projects/<int:project_id>/minutes/", gd6.CouncilProjectMinutesAPIView.as_view(), name="gd6-council-minutes"),
+    path("council/projects/<int:project_id>/score-history/", gd6.ProjectScoreHistoryAPIView.as_view(), name="gd6-score-history"),
+    path("council/reorder/", gd6.CouncilReorderProjectsAPIView.as_view(), name="gd6-council-reorder"),
+    path("student/revision/", gd6.StudentRevisionAPIView.as_view(), name="gd6-student-revision"),
+    path("student/appeals/", gd6.StudentGradeAppealAPIView.as_view(), name="gd6-student-appeals"),
+    path("supervisor/projects/<int:project_id>/approve-revision/", gd6.SupervisorApproveRevisionAPIView.as_view(), name="gd6-supervisor-approve-revision"),
     path("batch/<int:batch_id>/export-final-grades-excel/", BatchFinalGradesExcelExportAPIView.as_view(), name="utc-batch-export-final-grades-excel"),
 
     # Deferral Branch (FLOW_24)

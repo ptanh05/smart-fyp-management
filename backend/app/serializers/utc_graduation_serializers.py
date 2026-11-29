@@ -554,6 +554,15 @@ class GraduationProjectDetailSerializer(serializers.ModelSerializer):
             "outline_review",
             "weekly_reports",
             "final_grade",
+            "defense_order",
+            "defense_started_at",
+            "defense_ended_at",
+            "defense_outcome",
+            "revision_requirements",
+            "revision_deadline",
+            "revision_submitted_at",
+            "revision_note",
+            "revision_approved_at",
             "created_at",
             "updated_at"
         ]

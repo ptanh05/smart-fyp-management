@@ -1,5 +1,6 @@
 import { notify, notifyError } from '../utils/notify';
 import React, { useState, useEffect, useRef } from 'react';
+import { StudentDefenseOutcomePanel } from './gd6/StudentDefenseOutcomePanel';
 import { useSearchParams } from 'react-router-dom';
 import { apiService, apiClient } from '../services/api';
 import { safeExternalUrl } from '../utils/safeUrl';
@@ -2397,6 +2398,27 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
               </div>
             </div>
           )}
+
+          {/* Defense outcome, revision & appeals panel (GD6) */}
+          {projectData?.graduation_project?.defense_outcome ? (
+            <div className="pt-4 border-t border-slate-200">
+              <h4 className="text-sm font-bold text-slate-900 mb-3">Kết quả & Phúc khảo Bảo vệ</h4>
+              <StudentDefenseOutcomePanel
+                defenseOutcome={projectData.graduation_project.defense_outcome}
+                revisionRequirements={projectData.graduation_project.revision_requirements}
+                revisionDeadline={projectData.graduation_project.revision_deadline}
+              />
+            </div>
+          ) : projectData?.defense_outcome ? (
+            <div className="pt-4 border-t border-slate-200">
+              <h4 className="text-sm font-bold text-slate-900 mb-3">Kết quả & Phúc khảo Bảo vệ</h4>
+              <StudentDefenseOutcomePanel
+                defenseOutcome={projectData.defense_outcome}
+                revisionRequirements={projectData.revision_requirements}
+                revisionDeadline={projectData.revision_deadline}
+              />
+            </div>
+          ) : null}
         </div>
       )}
 

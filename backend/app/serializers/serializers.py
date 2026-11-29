@@ -218,8 +218,17 @@ class StudentProfileSerializer(serializers.ModelSerializer):
                 ),
                 # Giai đoạn chuẩn hóa do backend tính (app/workflow_stages.py).
                 "workflow": self._get_workflow(obj),
+                # GĐ6 mở rộng: kết luận HĐ, chỉnh sửa sau bảo vệ, phúc khảo
+                **self._get_gd6_extension(proj),
             }
         return None
+
+    def _get_gd6_extension(self, proj):
+        try:
+            from app.views_gd6 import student_gd6_payload
+            return student_gd6_payload(proj)
+        except Exception:
+            return {}
 
     def _get_workflow(self, obj):
         """Tiến trình 6 giai đoạn theo contract, tính một lần cho mỗi sinh viên."""

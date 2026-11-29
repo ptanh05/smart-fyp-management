@@ -42,6 +42,8 @@ from .models import (
     ProposedAllocation,
     ThesisDeferralRequest,
     DegreeProgram,
+    ScoreChangeLog,
+    DefenseMinutes,
 )
 from .services import (
     NotificationService,
@@ -1545,6 +1547,7 @@ class SupervisorGraduationProjectsAPIView(APIView):
             "final_grade_summary",
             "outline_review__reviewer__user",
             "outline_review__review_group",
+            "schedule_slot__council",
         ).prefetch_related(
             Prefetch("tasks", queryset=tasks_qs),
             Prefetch("weekly_reports", queryset=WeeklyProgressReport.objects.all()),
@@ -1850,7 +1853,7 @@ class SupervisorDefenseEvaluationAPIView(APIView):
 
         try:
             score = float(supervisor_score)
-            if score < 0.0 or score > 10.0:
+            if score != score or score < 0.0 or score > 10.0:  # score != score -> NaN
                 return Response({"supervisor_score": ["Điểm hướng dẫn phải từ 0.0 đến 10.0"]}, status=status.HTTP_400_BAD_REQUEST)
         except (ValueError, TypeError):
             return Response({"supervisor_score": ["Điểm số không hợp lệ."]}, status=status.HTTP_400_BAD_REQUEST)
@@ -1877,6 +1880,10 @@ class SupervisorDefenseEvaluationAPIView(APIView):
             )
 
         with transaction.atomic():
+            ScoreChangeLog.record(
+                "SUPERVISOR_SCORE", project=project, council=project.council, changed_by=user,
+                old=project.supervisor_score, new={"score": score, "is_draft": is_draft},
+            )
             project.supervisor_score = score
             project.supervisor_feedback = supervisor_feedback
             project.supervisor_score_is_draft = is_draft
@@ -2309,7 +2316,7 @@ class ReviewerSubmitEvaluationAPIView(APIView):
 
         try:
             score = float(reviewer_score)
-            if score < 0.0 or score > 10.0:
+            if score != score or score < 0.0 or score > 10.0:  # score != score -> NaN
                 return Response({"reviewer_score": ["Điểm phản biện phải từ 0.0 đến 10.0"]}, status=status.HTTP_400_BAD_REQUEST)
         except (ValueError, TypeError):
             return Response({"reviewer_score": ["Điểm số không hợp lệ."]}, status=status.HTTP_400_BAD_REQUEST)
@@ -2320,7 +2327,17 @@ class ReviewerSubmitEvaluationAPIView(APIView):
         if stage_error:
             return stage_error
 
+        if project.status in {"PASSED", "FAILED"} or (project.council_id and getattr(project.council, "is_finalized", False)):
+            return Response(
+                {"detail": "Đồ án đã có kết quả / Hội đồng đã chốt điểm. Không thể sửa điểm phản biện.", "error": "grade_locked"},
+                status=status.HTTP_409_CONFLICT,
+            )
+
         with transaction.atomic():
+            ScoreChangeLog.record(
+                "REVIEWER_SCORE", project=project, council=project.council, changed_by=user,
+                old=project.reviewer_score, new=score,
+            )
             project.reviewer_score = score
             project.reviewer_feedback = reviewer_feedback
             # reviewer_verdict là property suy ra từ reviewer_score (không có cột DB);
@@ -2362,6 +2379,194 @@ def _is_member_project_reviewer(member, project):
     if project.reviewer and project.reviewer.user_id and member.user_id == project.reviewer.user_id:
         return True
     return False
+
+
+# Thang điểm Hội đồng chuẩn UTC (tổng 10): Trình bày 3 - Nội dung 3 - Trả lời 2 - Demo 2
+COUNCIL_SCORE_CRITERIA = (
+    ("score_presentation", "Trình bày", 3.0),
+    ("score_content", "Nội dung", 3.0),
+    ("score_qa", "Trả lời câu hỏi", 2.0),
+    ("score_demo", "Demo sản phẩm", 2.0),
+)
+DEFENSE_FINISHED_STATUSES = {"DEFENDED", "PASSED", "FAILED"}
+
+
+def _eligible_council_members(council, project, members=None):
+    """Thành viên được phép chấm cho đồ án (loại GVHD & GVPB của chính SV)."""
+    if members is None:
+        members = list(council.members.select_related("user", "supervisor").all())
+    return [
+        m for m in members
+        if not _is_member_project_supervisor(m, project) and not _is_member_project_reviewer(m, project)
+    ]
+
+
+def _council_scores_for_project(project, council, members=None):
+    eligible_ids = [m.id for m in _eligible_council_members(council, project, members)]
+    return list(CouncilLiveScore.objects.filter(project=project, council=council, member_id__in=eligible_ids))
+
+
+def _council_avg_for_project(project, council, members=None):
+    scores = _council_scores_for_project(project, council, members)
+    if not scores:
+        return None
+    return round(sum(s.total_score for s in scores) / len(scores), 2)
+
+
+def _parse_council_score_payload(data):
+    """Trả về (dict điểm, thông báo lỗi). Từ chối NaN/âm/vượt thang."""
+    import math
+
+    values = {}
+    for key, label, max_score in COUNCIL_SCORE_CRITERIA:
+        raw = data.get(key, None)
+        if raw in (None, ""):
+            return None, f"Thiếu điểm tiêu chí '{label}'."
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return None, f"Điểm '{label}' không hợp lệ."
+        if math.isnan(val) or math.isinf(val) or val < 0 or val > max_score:
+            return None, f"Điểm '{label}' phải nằm trong khoảng 0 – {max_score:g}."
+        values[key] = round(val, 2)
+    return values, None
+
+
+def _is_admin_like(user):
+    return bool(
+        user.is_staff or user.is_superuser
+        or getattr(user, "user_type", None) in ["admin", "committee_member", "faculty_admin"]
+    )
+
+
+def _council_manager_membership(user, council):
+    """CouncilMember (Chủ tịch/Thư ký) của user trong council, hoặc None."""
+    return CouncilMember.objects.filter(council=council, user=user, role__in=["CHAIR", "SECRETARY"]).first()
+
+
+def _can_manage_council(user, council):
+    return _is_admin_like(user) or _council_manager_membership(user, council) is not None
+
+
+def _policy_payload(batch):
+    policy = EvaluationPolicy.objects.filter(batch=batch).first() if batch else None
+    return {
+        "weight_supervisor": policy.weight_supervisor if policy else 0.3,
+        "weight_reviewer": policy.weight_reviewer if policy else 0.2,
+        "weight_council": policy.weight_council if policy else 0.5,
+        "criteria": [
+            {"key": key, "label": label, "max": max_score}
+            for key, label, max_score in COUNCIL_SCORE_CRITERIA
+        ],
+    }
+
+
+def _missing_scoring_error(council, projects, members=None):
+    """Kiểm tra đủ điểm thành viên hợp lệ + GVHD + GVPB. Trả về dict lỗi hoặc None."""
+    if members is None:
+        members = list(council.members.select_related("user", "supervisor").all())
+    for proj in projects:
+        student_reg = proj.student.registration_no if proj.student else str(proj.id)
+        eligible = _eligible_council_members(council, proj, members)
+        required = len(eligible)
+        submitted = CouncilLiveScore.objects.filter(
+            project=proj, council=council, member__in=eligible
+        ).values("member_id").distinct().count()
+        if required == 0 or submitted < required:
+            return {
+                "detail": (
+                    f"Báo lỗi: Bắt buộc {required}/{required} thành viên hợp lệ chấm mới cho phép chốt "
+                    f"(SV {student_reg}: {submitted}/{required})."
+                ) if required else f"Hội đồng không có thành viên hợp lệ để chấm cho SV {student_reg}.",
+                "error": "incomplete_scoring",
+                "submitted_count": submitted,
+                "required_count": required,
+                "project_id": proj.id,
+                "student": student_reg,
+            }
+        if proj.supervisor_score is None:
+            return {
+                "detail": f"Báo lỗi: Sinh viên {student_reg} chưa có điểm Giảng viên hướng dẫn (GVHD).",
+                "error": "missing_supervisor_score",
+                "project_id": proj.id,
+                "student": student_reg,
+            }
+        if proj.reviewer_score is None:
+            return {
+                "detail": f"Báo lỗi: Sinh viên {student_reg} chưa có điểm Giảng viên phản biện (GVPB).",
+                "error": "missing_reviewer_score",
+                "project_id": proj.id,
+                "student": student_reg,
+            }
+    return None
+
+
+def _finalize_council_projects(council, projects, user, members=None):
+    """Tính điểm tổng kết + chuyển DEFENDED -> PASSED/FAILED cho các đồ án (gọi trong transaction)."""
+    if members is None:
+        members = list(council.members.select_related("user", "supervisor").all())
+    policy = EvaluationPolicy.objects.filter(batch=council.batch).first()
+    for proj in projects:
+        summary, _ = FinalGradeSummary.objects.select_for_update().get_or_create(project=proj)
+        old_final = {
+            "council_avg_score": summary.council_avg_score,
+            "final_score_10": summary.final_score_10,
+            "status": proj.status,
+        }
+        summary.supervisor_score = proj.supervisor_score
+        summary.reviewer_score = proj.reviewer_score
+        avg = _council_avg_for_project(proj, council, members)
+        if avg is not None:
+            summary.council_avg_score = avg
+        summary.is_finalized = True
+        summary.calculate_and_save(policy=policy)
+
+        if proj.status in {"DEFENDED", "DEFENDING", "DEFENSE_READY", "WAITING"} and summary.final_score_10 is not None:
+            proj.status = "PASSED" if summary.is_passed else "FAILED"
+            update = ["status"]
+            if not proj.defense_ended_at:
+                proj.defense_ended_at = timezone.now()
+                update.append("defense_ended_at")
+            proj.save(update_fields=update)
+            _notify_student_result(proj, summary)
+
+        ScoreChangeLog.record(
+            "FINAL_GRADE",
+            project=proj,
+            council=council,
+            changed_by=user,
+            old=old_final,
+            new={
+                "council_avg_score": summary.council_avg_score,
+                "final_score_10": summary.final_score_10,
+                "final_letter_grade": getattr(summary, "final_letter_grade", None),
+                "status": proj.status,
+            },
+        )
+
+
+def _notify_student_result(project, summary=None):
+    """Thông báo kết quả bảo vệ cho sinh viên (không làm hỏng luồng chính nếu lỗi)."""
+    try:
+        if not project.student or not project.student.user:
+            return
+        if project.status == "PASSED":
+            title = "Kết quả bảo vệ đồ án: ĐẠT"
+        elif project.status == "FAILED":
+            title = "Kết quả bảo vệ đồ án: KHÔNG ĐẠT"
+        else:
+            return
+        score_txt = ""
+        if summary is not None and getattr(summary, "final_score_10", None) is not None:
+            score_txt = f" Điểm tổng kết: {summary.final_score_10} ({getattr(summary, 'final_letter_grade', '') or ''})."
+        NotificationService.create_notification(
+            user=project.student.user,
+            notification_type="evaluation_completed",
+            title=title,
+            message=f"Hội đồng đã hoàn tất đánh giá đồ án '{project.topic_title_vi}'.{score_txt}",
+        )
+    except Exception as exc:  # pragma: no cover - thông báo không được làm hỏng luồng chấm
+        logger.warning("Could not notify student result: %s", exc)
 
 
 def _resolve_council_member(user, council_id=None, batch_id=None, project_id=None):
@@ -2454,6 +2659,12 @@ class CouncilLiveDefenseSessionAPIView(APIView):
             projects_list,
             key_extractor=lambda p: (p.student.user.get_full_name() or p.student.user.username) if p.student and p.student.user else (p.topic_title_vi or "")
         )
+        # Thứ tự bảo vệ do Chủ tịch/Thư ký sắp xếp được ưu tiên; chưa xếp -> theo tên (stable sort)
+        projects_list.sort(key=lambda p: (p.defense_order is None, p.defense_order or 0))
+        minutes_by_project = {
+            m.project_id: m
+            for m in DefenseMinutes.objects.filter(project__in=projects_list).select_related("updated_by")
+        }
 
         # Get scores submitted by this member and all scores in council
         member_scores = {getattr(s, "project_id", getattr(s.project, "id", None)): s for s in CouncilLiveScore.objects.filter(member=council_member)}
@@ -2540,11 +2751,20 @@ class CouncilLiveDefenseSessionAPIView(APIView):
                 "is_fully_graded": eligible_count > 0 and submitted_count >= eligible_count,
                 "members_breakdown": members_breakdown
             }
+            minutes = minutes_by_project.get(p.id)
+            p_data["minutes"] = {
+                "questions": minutes.questions,
+                "answers": minutes.answers,
+                "conclusion": minutes.conclusion,
+                "updated_at": minutes.updated_at,
+                "updated_by_name": (minutes.updated_by.get_full_name() or minutes.updated_by.username) if minutes.updated_by else None,
+            } if minutes else None
             projects_data.append(p_data)
 
         role_display = getattr(council_member, "get_role_display", lambda: council_member.role)()
         session_time_display = getattr(council, "get_session_time_display", lambda: council.session_time)()
-        can_lock = role_display in ["Chủ tịch hội đồng", "Ủy viên, Thư ký"] or user.is_staff
+        can_manage = council_member.role in ["CHAIR", "SECRETARY"] or _is_admin_like(user)
+        can_lock = can_manage
         council_conflict_info = CouncilConflictService.check_council_conflicts(council_id=council.id)
 
         return Response({
@@ -2568,7 +2788,13 @@ class CouncilLiveDefenseSessionAPIView(APIView):
                     if getattr(council, "is_locked", False) and getattr(council, "locked_by", None)
                     else None
                 ),
+                "locked_by_name": (
+                    (council.locked_by.get_full_name() or council.locked_by.username)
+                    if getattr(council, "is_locked", False) and council.locked_by_id
+                    else None
+                ),
                 "can_lock": can_lock,
+                "can_manage": can_manage,
                 "my_role_code": council_member.role,
                 "current_defending_project_id": council.current_defending_project_id,
                 "has_conflict": council_conflict_info.get("has_conflict", False),
@@ -2585,7 +2811,9 @@ class CouncilLiveDefenseSessionAPIView(APIView):
                 }
                 for m in all_members
             ],
-            "projects": projects_data
+            "projects": projects_data,
+            "policy": _policy_payload(council.batch),
+            "server_time": timezone.now(),
         }, status=status.HTTP_200_OK)
 
 
@@ -2611,11 +2839,20 @@ class CouncilSubmitScoreAPIView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        p_score = float(request.data.get("score_presentation", 0.0))
-        c_score = float(request.data.get("score_content", 0.0))
-        q_score = float(request.data.get("score_qa", 0.0))
-        d_score = float(request.data.get("score_demo", 0.0))
-        comments = request.data.get("comments", "").strip()
+        if council_member.council and getattr(council_member.council, "is_finalized", False):
+            return Response(
+                {"detail": "Hội đồng đã chốt điểm. Không thể chỉnh sửa điểm.", "error": "council_finalized"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        score_values, score_error = _parse_council_score_payload(request.data)
+        if score_error:
+            return Response({"detail": score_error, "error": "invalid_score"}, status=status.HTTP_400_BAD_REQUEST)
+        p_score = score_values["score_presentation"]
+        c_score = score_values["score_content"]
+        q_score = score_values["score_qa"]
+        d_score = score_values["score_demo"]
+        comments = str(request.data.get("comments") or "").strip()
 
         # Strict checks (TC-034): Supervisor and Reviewer cannot grade their own student in council -> 403 Forbidden
         project = get_object_or_404(GraduationProject, id=project_id, council=council_member.council)
@@ -2641,6 +2878,23 @@ class CouncilSubmitScoreAPIView(APIView):
 
         with transaction.atomic():
             project = GraduationProject.objects.select_for_update().get(id=project_id, council=council_member.council)
+            # Chỉ chấm khi đang/đã bảo vệ; đã có kết quả (PASSED/FAILED) thì không được sửa điểm nữa
+            if project.status not in {"DEFENDING", "DEFENDED"}:
+                if project.status in {"PASSED", "FAILED"}:
+                    msg = "Đồ án đã có kết quả bảo vệ. Không thể chỉnh sửa điểm Hội đồng."
+                else:
+                    msg = "Sinh viên chưa bắt đầu bảo vệ. Chỉ được chấm khi lượt bảo vệ đang diễn ra hoặc vừa kết thúc."
+                return Response({"detail": msg, "error": "invalid_project_status"}, status=status.HTTP_409_CONFLICT)
+
+            previous = CouncilLiveScore.objects.filter(project=project, member=council_member).first()
+            old_snapshot = {
+                "score_presentation": previous.score_presentation,
+                "score_content": previous.score_content,
+                "score_qa": previous.score_qa,
+                "score_demo": previous.score_demo,
+                "total_score": previous.total_score,
+            } if previous else None
+
             live_score, _ = CouncilLiveScore.objects.update_or_create(
                 project=project,
                 member=council_member,
@@ -2654,35 +2908,49 @@ class CouncilSubmitScoreAPIView(APIView):
                 }
             )
 
-            # Re-calculate average council score
-            all_scores = list(CouncilLiveScore.objects.filter(project=project))
-            if all_scores:
-                avg_council = round(sum(s.total_score for s in all_scores) / len(all_scores), 2)
-            else:
-                avg_council = 0.0
+            ScoreChangeLog.record(
+                "COUNCIL_SCORE",
+                project=project,
+                council=council_member.council,
+                member=council_member,
+                changed_by=user,
+                old=old_snapshot,
+                new={
+                    "score_presentation": live_score.score_presentation,
+                    "score_content": live_score.score_content,
+                    "score_qa": live_score.score_qa,
+                    "score_demo": live_score.score_demo,
+                    "total_score": live_score.total_score,
+                },
+            )
+
+            # Re-calculate average council score (chỉ điểm của thành viên hợp lệ trong Hội đồng này)
+            target_council = project.council or council_member.council
+            council_members = list(target_council.members.select_related("user", "supervisor").all())
+            avg_council = _council_avg_for_project(project, target_council, council_members)
 
             # Update FinalGradeSummary
             summary, _ = FinalGradeSummary.objects.select_for_update().get_or_create(project=project)
             summary.supervisor_score = project.supervisor_score
             summary.reviewer_score = project.reviewer_score
-            summary.council_avg_score = avg_council
+            summary.council_avg_score = avg_council if avg_council is not None else 0.0
 
             policy = EvaluationPolicy.objects.filter(batch=project.batch).first()
             summary.calculate_and_save(policy=policy)
 
             # Only mark PASSED/FAILED after all eligible council members scored and turn is not actively DEFENDING
-            target_council = project.council or council_member.council
-            eligible_members = [
-                m for m in target_council.members.select_related("user", "supervisor").all()
-                if not _is_member_project_supervisor(m, project) and not _is_member_project_reviewer(m, project)
-            ]
+            eligible_members = _eligible_council_members(target_council, project, council_members)
             scored_member_ids = set(
                 CouncilLiveScore.objects.filter(project=project, member__in=eligible_members).values_list("member_id", flat=True)
             )
             all_eligible_scored = (len(eligible_members) == 0) or (len(scored_member_ids) >= len(eligible_members))
-            if summary.final_score_10 is not None and project.status != "DEFENDING" and all_eligible_scored:
+            if (
+                summary.final_score_10 is not None and project.status == "DEFENDED" and all_eligible_scored
+                and project.supervisor_score is not None and project.reviewer_score is not None
+            ):
                 project.status = "PASSED" if summary.is_passed else "FAILED"
                 project.save(update_fields=["status"])
+                _notify_student_result(project, summary)
 
             # Automatic notification when External council member submits evaluation score
             if council_member.role == "EXTERNAL_MEMBER":
@@ -2735,31 +3003,50 @@ class CouncilToggleLockAPIView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        if lock:
-            # TC-033: Bắt buộc đủ tất cả thành viên hợp lệ (trừ GVHD & GVPB) chấm mới cho phép chốt
-            all_members = list(council.members.select_related("user", "supervisor").all())
-            base_required = len(all_members) if len(all_members) >= 5 else 5
-            projects = GraduationProject.objects.filter(council=council).exclude(deferral_status="APPROVED").exclude(status="DEFERRED").select_related("student", "supervisor__user", "reviewer__user")
-            for proj in projects:
-                excluded_count = sum(
-                    1 for m in all_members
-                    if _is_member_project_supervisor(m, proj) or _is_member_project_reviewer(m, proj)
-                )
-                required_scorers = max(1, base_required - excluded_count)
-                submitted_count = CouncilLiveScore.objects.filter(project=proj, council=council).count()
-                if submitted_count < required_scorers:
-                    return Response({
-                        "detail": f"Báo lỗi: Bắt buộc {required_scorers}/{required_scorers} thành viên hợp lệ chấm mới cho phép khóa điểm.",
-                        "error": "incomplete_scoring",
-                        "submitted_count": submitted_count,
-                        "required_count": required_scorers,
-                        "student": proj.student.registration_no if proj.student else "",
-                    }, status=status.HTTP_400_BAD_REQUEST)
+        if isinstance(lock, str):
+            lock = lock.strip().lower() in ["true", "1", "yes"]
+        lock = bool(lock)
 
-        council.is_locked = bool(lock)
-        council.locked_at = timezone.now() if lock else None
-        council.locked_by = user if lock else None
-        council.save(update_fields=["is_locked", "locked_at", "locked_by"])
+        if not lock and getattr(council, "is_finalized", False) and not is_admin:
+            # Hội đồng đã chốt điểm (is_locked là alias của is_finalized): chỉ Admin được mở lại
+            return Response(
+                {"detail": "Hội đồng đã chốt điểm. Chỉ Admin mới có thể mở lại (kèm lý do).", "error": "council_finalized"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if lock:
+            # TC-033: Bắt buộc đủ tất cả thành viên hợp lệ (trừ GVHD & GVPB) + điểm GVHD/GVPB mới cho phép khóa
+            if GraduationProject.objects.filter(council=council, status="DEFENDING").exists():
+                return Response(
+                    {"detail": "Còn sinh viên đang bảo vệ. Hãy kết thúc lượt bảo vệ trước khi khóa điểm.", "error": "defense_in_progress"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            projects = list(
+                GraduationProject.objects.filter(council=council)
+                .exclude(deferral_status="APPROVED").exclude(status="DEFERRED")
+                .select_related("student", "supervisor__user", "reviewer__user")
+            )
+            err = _missing_scoring_error(council, projects)
+            if err:
+                err["detail"] = err["detail"].replace("cho phép chốt", "cho phép khóa điểm")
+                return Response(err, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            council = DefenseCouncil.objects.select_for_update().get(pk=council.pk)
+            council.is_locked = lock
+            council.locked_at = timezone.now() if lock else None
+            council.locked_by = user if lock else None
+            council.save(update_fields=["is_locked", "locked_at", "locked_by"])
+            if lock:
+                # Khóa điểm = chốt điểm: tổng hợp điểm & ra kết quả cho các đồ án vừa bảo vệ
+                _finalize_council_projects(council, projects, user)
+            ScoreChangeLog.record(
+                "COUNCIL_LOCK" if lock else "COUNCIL_UNLOCK",
+                council=council,
+                changed_by=user,
+                new={"is_locked": lock},
+                reason=str(request.data.get("reason") or ""),
+            )
 
         action = "khóa" if lock else "mở khóa"
         return Response({
@@ -2800,7 +3087,6 @@ class CouncilFinalizeScoresAPIView(APIView):
             )
 
         all_members = list(council.members.select_related("user", "supervisor").all())
-        base_required = len(all_members) if len(all_members) >= 5 else 5
 
         if project_id:
             projects = GraduationProject.objects.filter(id=project_id, council=council).exclude(deferral_status="APPROVED").exclude(status="DEFERRED").select_related("student", "supervisor__user", "reviewer__user")
@@ -2808,54 +3094,23 @@ class CouncilFinalizeScoresAPIView(APIView):
             projects = GraduationProject.objects.filter(council=council).exclude(deferral_status="APPROVED").exclude(status="DEFERRED").select_related("student", "supervisor__user", "reviewer__user")
 
         projects_list = list(projects)
-        for proj in projects_list:
-            excluded_count = sum(
-                1 for m in all_members
-                if _is_member_project_supervisor(m, proj) or _is_member_project_reviewer(m, proj)
+        if any(p.status == "DEFENDING" for p in projects_list):
+            return Response(
+                {"detail": "Còn sinh viên đang bảo vệ. Hãy kết thúc lượt bảo vệ trước khi chốt điểm.", "error": "defense_in_progress"},
+                status=status.HTTP_409_CONFLICT,
             )
-            required_scorers = max(1, base_required - excluded_count)
-            submitted_count = CouncilLiveScore.objects.filter(project=proj, council=council).count()
-            student_reg = proj.student.registration_no if proj.student else str(proj.id)
-            if submitted_count < required_scorers:
-                return Response({
-                    "detail": f"Báo lỗi: Bắt buộc {required_scorers}/{required_scorers} thành viên hợp lệ chấm mới cho phép chốt (SV {student_reg}: {submitted_count}/{required_scorers}).",
-                    "error": "incomplete_scoring",
-                    "submitted_count": submitted_count,
-                    "required_count": required_scorers,
-                    "project_id": proj.id,
-                    "student": student_reg,
-                }, status=status.HTTP_400_BAD_REQUEST)
-
-            if proj.supervisor_score is None:
-                return Response({
-                    "detail": f"Báo lỗi: Sinh viên {student_reg} chưa có điểm Giảng viên hướng dẫn (GVHD).",
-                    "error": "missing_supervisor_score",
-                    "project_id": proj.id,
-                    "student": student_reg,
-                }, status=status.HTTP_400_BAD_REQUEST)
-
-            if proj.reviewer_score is None:
-                return Response({
-                    "detail": f"Báo lỗi: Sinh viên {student_reg} chưa có điểm Giảng viên phản biện (GVPB).",
-                    "error": "missing_reviewer_score",
-                    "project_id": proj.id,
-                    "student": student_reg,
-                }, status=status.HTTP_400_BAD_REQUEST)
+        err = _missing_scoring_error(council, projects_list, all_members)
+        if err:
+            return Response(err, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
+            council = DefenseCouncil.objects.select_for_update().get(pk=council.pk)
             council.is_finalized = True
-            council.save(update_fields=["is_finalized"])
-
-            policy = EvaluationPolicy.objects.filter(batch=council.batch).first()
-            for proj in projects_list:
-                summary, _ = FinalGradeSummary.objects.get_or_create(project=proj)
-                summary.supervisor_score = proj.supervisor_score
-                summary.reviewer_score = proj.reviewer_score
-                all_scores = list(CouncilLiveScore.objects.filter(project=proj, council=council))
-                if all_scores:
-                    summary.council_avg_score = round(sum(s.total_score for s in all_scores) / len(all_scores), 2)
-                summary.is_finalized = True
-                summary.calculate_and_save(policy=policy)
+            council.locked_at = timezone.now()
+            council.locked_by = user
+            council.save(update_fields=["is_finalized", "locked_at", "locked_by"])
+            ScoreChangeLog.record("COUNCIL_LOCK", council=council, changed_by=user, new={"is_finalized": True})
+            _finalize_council_projects(council, projects_list, user, all_members)
 
         return Response({
             "success": True,
@@ -2902,7 +3157,21 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
+        if getattr(council, "is_finalized", False):
+            return Response(
+                {"detail": "Hội đồng đã chốt điểm, không thể điều hành lượt bảo vệ.", "error": "council_finalized"},
+                status=status.HTTP_409_CONFLICT,
+            )
+
         with transaction.atomic():
+            # Khóa hàng Hội đồng để 2 request "Bắt đầu" đồng thời không cùng chạy (race condition)
+            DefenseCouncil.objects.select_for_update().filter(pk=council.pk).first()
+            project = GraduationProject.objects.select_for_update().get(pk=project.pk)
+            if project.status in terminal_statuses:
+                return Response(
+                    {"detail": "Lượt bảo vệ của sinh viên này đã kết thúc và không thể bắt đầu lại."},
+                    status=status.HTTP_409_CONFLICT,
+                )
             if defense_status == "DEFENDING":
                 other_defending = GraduationProject.objects.filter(
                     council=council, status="DEFENDING"
@@ -2933,7 +3202,9 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
                     )
 
                 project.status = "DEFENDING"
-                project.save(update_fields=["status"])
+                project.defense_started_at = timezone.now()
+                project.defense_ended_at = None
+                project.save(update_fields=["status", "defense_started_at", "defense_ended_at"])
 
                 council.current_defending_project = project
                 council.save(update_fields=["current_defending_project"])
@@ -2958,7 +3229,10 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
                     project.status = "PASSED" if summary.is_passed else "FAILED"
                 else:
                     project.status = "DEFENDED"
-                project.save(update_fields=["status"])
+                project.defense_ended_at = timezone.now()
+                project.save(update_fields=["status", "defense_ended_at"])
+                if project.status in {"PASSED", "FAILED"}:
+                    _notify_student_result(project, summary)
 
                 if council.current_defending_project_id == project.id:
                     council.current_defending_project = None
@@ -2968,7 +3242,8 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
             else:  # WAITING
                 if project.status == "DEFENDING":
                     project.status = "DEFENSE_READY"
-                project.save(update_fields=["status"])
+                    project.defense_started_at = None
+                project.save(update_fields=["status", "defense_started_at"])
 
                 if council.current_defending_project_id == project.id:
                     council.current_defending_project = None
@@ -3021,7 +3296,11 @@ class CouncilSecretaryRemindScoringAPIView(APIView):
         ]
 
         # Find members who already submitted score
-        submitted_member_ids = set(CouncilLiveScore.objects.filter(project=project).values_list("member_id", flat=True))
+        submitted_member_ids = set(
+            CouncilLiveScore.objects.filter(
+                project=project, council=council, member__in=eligible_members
+            ).values_list("member_id", flat=True)
+        )
 
         pending_members = [m for m in eligible_members if m.id not in submitted_member_ids]
 
@@ -3239,9 +3518,34 @@ class CouncilAssignProjectAPIView(APIView):
             return Response({"detail": "project_id là bắt buộc."}, status=status.HTTP_400_BAD_REQUEST)
 
         project = get_object_or_404(
-            GraduationProject.objects.select_related("student__user", "supervisor__user", "reviewer__user"),
+            GraduationProject.objects.select_related("student__user", "supervisor__user", "reviewer__user", "council"),
             id=project_id
         )
+
+        # Quyền: Admin/Giáo vụ, hoặc Chủ tịch/Thư ký của Hội đồng nguồn (và đích nếu có)
+        user = request.user
+        is_admin = _is_admin_like(user) or getattr(user, "user_type", None) in ["academic_staff", "giao_vu"]
+        if not is_admin:
+            target_council_obj = None
+            if council_id not in (None, "", 0, "0"):
+                target_council_obj = DefenseCouncil.objects.filter(id=council_id).first()
+            involved = [c for c in (project.council, target_council_obj) if c is not None]
+            if not involved or any(_council_manager_membership(user, c) is None for c in involved):
+                return Response(
+                    {"detail": "Chỉ Admin hoặc Chủ tịch/Thư ký của Hội đồng liên quan mới được phân công đề tài."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        if project.status in {"DEFENDING"} | DEFENSE_FINISHED_STATUSES:
+            return Response(
+                {"detail": "Đồ án đang/đã bảo vệ, không thể thay đổi Hội đồng.", "error": "defense_started"},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if project.council and getattr(project.council, "is_finalized", False):
+            return Response(
+                {"detail": "Hội đồng hiện tại của đồ án đã chốt điểm, không thể thay đổi.", "error": "council_finalized"},
+                status=status.HTTP_409_CONFLICT,
+            )
 
         # Unassign if council_id is None or 0
         if council_id is None or council_id == "" or council_id == 0:
@@ -5152,8 +5456,62 @@ class CouncilMinutesPdfExportAPIView(APIView):
             y -= 16
             if y < 100:
                 p.showPage()
+                p.setFont(font_name, 10)
                 y = height - 50
 
+        # III. Nội dung biên bản (câu hỏi, trả lời, kết luận) do Thư ký ghi
+        minutes_map = {
+            m.project_id: m for m in DefenseMinutes.objects.filter(project__in=list(projects))
+        }
+        outcome_labels = dict(GraduationProject.DEFENSE_OUTCOME_CHOICES)
+
+        def _ensure_space(cur_y, needed=40):
+            if cur_y < 60 + needed:
+                p.showPage()
+                p.setFont(font_name, 10)
+                return height - 50
+            return cur_y
+
+        if minutes_map or any(getattr(pr, "defense_outcome", "") for pr in projects):
+            import textwrap
+
+            def _draw_block(cur_y, label, text, indent=70):
+                if not text:
+                    return cur_y
+                cur_y = _ensure_space(cur_y)
+                p.drawString(indent, cur_y, label)
+                cur_y -= 14
+                for raw_line in str(text).splitlines() or [""]:
+                    for line in textwrap.wrap(raw_line, width=95) or [""]:
+                        cur_y = _ensure_space(cur_y, 14)
+                        p.drawString(indent + 15, cur_y, line)
+                        cur_y -= 13
+                return cur_y
+
+            y -= 15
+            y = _ensure_space(y)
+            p.drawString(50, y, "III. DIỄN BIẾN BUỔI BẢO VỆ & KẾT LUẬN CỦA HỘI ĐỒNG:")
+            y -= 18
+            for idx, proj in enumerate(projects, 1):
+                mins = minutes_map.get(proj.id)
+                outcome = outcome_labels.get(getattr(proj, "defense_outcome", "") or "", "")
+                if not mins and not outcome:
+                    continue
+                y = _ensure_space(y)
+                p.drawString(60, y, f"{idx}. SV {proj.student.registration_no} - {proj.student.user.get_full_name()}")
+                y -= 15
+                if mins:
+                    y = _draw_block(y, "Câu hỏi của Hội đồng:", mins.questions)
+                    y = _draw_block(y, "Trả lời của sinh viên:", mins.answers)
+                    y = _draw_block(y, "Kết luận:", mins.conclusion)
+                if outcome:
+                    y = _draw_block(y, "Kết luận chính thức:", outcome)
+                if getattr(proj, "revision_requirements", ""):
+                    deadline = f" (hạn: {proj.revision_deadline})" if proj.revision_deadline else ""
+                    y = _draw_block(y, f"Yêu cầu chỉnh sửa{deadline}:", proj.revision_requirements)
+                y -= 6
+
+        y = _ensure_space(y, 60)
         y -= 40
         p.drawString(70, y, "CHỦ TỊCH HỘI ĐỒNG")
         p.drawString(width - 220, y, "THƯ KÝ HỘI ĐỒNG")

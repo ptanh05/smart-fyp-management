@@ -403,6 +403,16 @@ class DefenseMinutesSignAPIView(APIView):
         project = get_object_or_404(GraduationProject, pk=project_id, council=council)
         note = str(request.data.get("note") or "").strip()
 
+        # Chỉ ký biên bản khi đã có kết quả bảo vệ (hoặc Hội đồng đã chốt điểm)
+        if project.status not in ("PASSED", "FAILED") and not getattr(council, "is_finalized", False):
+            return Response(
+                {
+                    "detail": "Chỉ được ký biên bản sau khi sinh viên đã có kết quả bảo vệ hoặc Hội đồng đã chốt điểm.",
+                    "error": "minutes_not_ready",
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
         sig, created = DefenseMinutesSignature.objects.update_or_create(
             project=project,
             member=member,

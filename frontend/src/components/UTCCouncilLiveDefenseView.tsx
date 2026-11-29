@@ -1,8 +1,23 @@
 import { notify, notifyError, confirmDialog } from '../utils/notify';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useModalGuard } from '../utils/modalHooks';
 import { apiService, apiClient } from '../services/api';
 import UTCEvaluationSheetModal from './UTCEvaluationSheetModal';
+import { reorderProjects } from '../services/gd6Api';
+import { OutcomeForm } from './gd6/OutcomeForm';
+import { MinutesEditor } from './gd6/MinutesEditor';
+import { ScoreHistoryModal } from './gd6/ScoreHistoryModal';
+import type {
+  Gd6CouncilData,
+  Gd6Project,
+  Gd6Policy,
+  Gd6PolicyCriterion,
+} from '../types/gd6';
+import {
+  DEFAULT_CRITERIA,
+  DEFAULT_WEIGHTS,
+  validateCouncilScores,
+} from '../types/gd6';
 
 import { API_BASE_URL as API_BASE } from '../services/api';
 
@@ -11,62 +26,73 @@ interface UTCCouncilLiveDefenseViewProps {
   batchId?: number | null;
 }
 
+/** Compute server–client offset (ms) from ISO server_time string. */
+function computeServerOffset(serverTimeIso: string): number {
+  try {
+    return new Date(serverTimeIso).getTime() - Date.now();
+  } catch {
+    return 0;
+  }
+}
+
+/** Elapsed seconds since defense_started_at, adjusted by server offset. */
+function elapsedFromStarted(startedAt: string, serverOffset: number): number {
+  const startMs = new Date(startedAt).getTime();
+  const nowMs = Date.now() + serverOffset;
+  return Math.max(0, Math.floor((nowMs - startMs) / 1000));
+}
+
 export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps> = ({
   councilId,
   batchId,
 }) => {
-  const [councilData, setCouncilData] = useState<any>(null);
-  const [projects, setProjects] = useState<any[]>([]);
+  const [councilData, setCouncilData] = useState<Gd6CouncilData | null>(null);
+  const [projects, setProjects] = useState<Gd6Project[]>([]);
+  const [policy, setPolicy] = useState<Gd6Policy | null>(null);
   const [loading, setLoading] = useState(true);
   const [councilUnavailable, setCouncilUnavailable] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [autoSync, setAutoSync] = useState(true);
   const [exportingMinutes, setExportingMinutes] = useState(false);
 
-  // Live Timer State
-  const [timerSeconds, setTimerSeconds] = useState(15 * 60); // 15 mins default
-  const [isTimerRunning, setIsTimerRunning] = useState(false);
+  /** Offset = server_time_ms - Date.now() at fetch time (ms). */
+  const serverOffsetRef = useRef<number>(0);
+
+  // Server-based elapsed timer for the currently defending project
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Action status
   const [operatingProjectId, setOperatingProjectId] = useState<number | null>(null);
   const [remindingProjectId, setRemindingProjectId] = useState<number | null>(null);
   const [expandedMatrixId, setExpandedMatrixId] = useState<number | null>(null);
+  const [reorderingId, setReorderingId] = useState<number | null>(null);
 
   // Scoring Form
-  const [selectedProject, setSelectedProject] = useState<any>(null);
-  const [scorePres, setScorePres] = useState<number | string>(2.5);
-  const [scoreContent, setScoreContent] = useState<number | string>(2.5);
-  const [scoreQa, setScoreQa] = useState<number | string>(1.5);
-  const [scoreDemo, setScoreDemo] = useState<number | string>(1.5);
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
+  const selectedProject = projects.find((p) => p.id === selectedProjectId) ?? null;
+
+  // Scoring criteria from policy (fallback to hardcoded)
+  const criteria: Gd6PolicyCriterion[] = policy?.criteria ?? DEFAULT_CRITERIA;
+  // Build initial score state keyed by criterion key
+  const [scoreValues, setScoreValues] = useState<Record<string, number | string>>({});
   const [scoreComments, setScoreComments] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [showScoreModal, setShowScoreModal] = useState(false);
   const [locking, setLocking] = useState(false);
+  const [scoreError, setScoreError] = useState<string | null>(null);
 
-  // Minutes Signature Modal
-  const [signModalProject, setSignModalProject] = useState<any>(null);
-  const [signNote, setSignNote] = useState('');
-  const [signingMinutes, setSigningMinutes] = useState(false);
-
-  // Score Sheet Preview Modal
-  const [evalSheetProject, setEvalSheetProject] = useState<any>(null);
-
-  const initialScoreRef = useRef({
-    scorePres: 2.5,
-    scoreContent: 2.5,
-    scoreQa: 1.5,
-    scoreDemo: 1.5,
-    scoreComments: '',
+  const initialScoreRef = useRef<{ values: Record<string, number | string>; comments: string }>({
+    values: {},
+    comments: '',
   });
 
   const isScoreDirty =
     showScoreModal &&
     !councilData?.is_locked &&
-    (Number(scorePres) !== Number(initialScoreRef.current.scorePres) ||
-      Number(scoreContent) !== Number(initialScoreRef.current.scoreContent) ||
-      Number(scoreQa) !== Number(initialScoreRef.current.scoreQa) ||
-      Number(scoreDemo) !== Number(initialScoreRef.current.scoreDemo) ||
-      scoreComments !== initialScoreRef.current.scoreComments);
+    (scoreComments !== initialScoreRef.current.comments ||
+      criteria.some(
+        (c) => Number(scoreValues[c.key]) !== Number(initialScoreRef.current.values[c.key])
+      ));
 
   const { requestClose: requestCloseScoreModal, handleOverlayClick: handleScoreOverlayClick } = useModalGuard({
     isOpen: showScoreModal,
@@ -75,12 +101,29 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
     confirmMessage: 'Bạn có điểm số hoặc ý kiến nhận xét chưa lưu. Bạn có chắc muốn đóng không?',
   });
 
+  // Minutes Signature Modal
+  const [signModalProject, setSignModalProject] = useState<Gd6Project | null>(null);
+  const [signNote, setSignNote] = useState('');
+  const [signingMinutes, setSigningMinutes] = useState(false);
+
+  // Score Sheet Preview Modal
+  const [evalSheetProject, setEvalSheetProject] = useState<Gd6Project | null>(null);
+
+  // Outcome Form
+  const [outcomeProject, setOutcomeProject] = useState<Gd6Project | null>(null);
+
+  // Minutes Editor
+  const [minutesProject, setMinutesProject] = useState<Gd6Project | null>(null);
+
+  // Score History Modal
+  const [scoreHistoryProject, setScoreHistoryProject] = useState<Gd6Project | null>(null);
+
   const getHeaders = () => {
     const token = localStorage.getItem('access_token');
     return token ? { Authorization: `Bearer ${token}` } : {};
   };
 
-  const fetchData = async (silent = false) => {
+  const fetchData = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true);
       const params: Record<string, any> = {};
@@ -90,8 +133,14 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
         headers: getHeaders(),
         params,
       });
-      setCouncilData(res.data.council);
-      setProjects(res.data.projects || []);
+      const data = res.data;
+      // Capture server time offset
+      if (data.server_time) {
+        serverOffsetRef.current = computeServerOffset(data.server_time);
+      }
+      if (data.policy) setPolicy(data.policy);
+      setCouncilData(data.council);
+      setProjects(data.projects || []);
       setCouncilUnavailable(false);
       setLoadError(null);
     } catch (err: any) {
@@ -105,7 +154,11 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
       } else {
         console.error(err);
         if (!silent) {
-          setLoadError(err?.response?.data?.detail || 'Không thể tải dữ liệu phiên bảo vệ (lỗi máy chủ). Vui lòng thử lại.');
+          setLoadError(
+            err?.response?.data?.detail ||
+            err?.response?.data?.error ||
+            'Không thể tải dữ liệu phiên bảo vệ (lỗi máy chủ). Vui lòng thử lại.'
+          );
           setCouncilData(null);
           setProjects([]);
         }
@@ -113,45 +166,82 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
     } finally {
       if (!silent) setLoading(false);
     }
-  };
+  }, [councilId, batchId]);
 
   useEffect(() => {
     setCouncilUnavailable(false);
     fetchData();
-  }, [councilId, batchId]);
+  }, [fetchData]);
 
-  // Real-time auto sync every 5 seconds (stop cleanly when not assigned to a council)
+  // Polling: pause when document is hidden, resume + immediate refresh when visible
   useEffect(() => {
     if (!autoSync || councilUnavailable) return;
-    const interval = setInterval(() => {
-      fetchData(true);
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [autoSync, councilUnavailable, councilId, batchId]);
+    let interval: ReturnType<typeof setInterval> | null = null;
 
-  // Live session timer countdown
-  useEffect(() => {
-    let interval: any = null;
-    if (isTimerRunning && timerSeconds > 0) {
+    const startInterval = () => {
+      if (interval) clearInterval(interval);
       interval = setInterval(() => {
-        setTimerSeconds((prev) => Math.max(0, prev - 1));
-      }, 1000);
-    } else if (timerSeconds === 0 && isTimerRunning) {
-      setIsTimerRunning(false);
-      notify.warning('⏰ Hết giờ trình bày bảo vệ của sinh viên!');
-    }
-    return () => clearInterval(interval);
-  }, [isTimerRunning, timerSeconds]);
+        if (!document.hidden) fetchData(true);
+      }, 5000);
+    };
 
-  const formatTimer = (secs: number) => {
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        fetchData(true); // immediate refresh when tab becomes visible
+        startInterval();
+      } else if (interval) {
+        clearInterval(interval);
+        interval = null;
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    if (!document.hidden) startInterval();
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (interval) clearInterval(interval);
+    };
+  }, [autoSync, councilUnavailable, fetchData]);
+
+  // Server-based elapsed timer for the currently defending project
+  useEffect(() => {
+    const defending = projects.find(
+      (p) => p.defense_status === 'DEFENDING' && !['DEFENDED', 'PASSED', 'FAILED'].includes(p.status)
+    );
+    if (!defending?.defense_started_at) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const startedAt = defending.defense_started_at;
+    const offset = serverOffsetRef.current;
+    // Set immediately
+    setElapsedSeconds(elapsedFromStarted(startedAt, offset));
+    const tid = setInterval(() => {
+      setElapsedSeconds(elapsedFromStarted(startedAt, offset));
+    }, 1000);
+    return () => clearInterval(tid);
+  }, [
+    // Re-run when defense_started_at of the defending project changes
+    projects.find((p) => p.defense_status === 'DEFENDING')?.defense_started_at,
+    projects.find((p) => p.defense_status === 'DEFENDING')?.id,
+  ]);
+
+  const formatElapsed = (secs: number) => {
     const m = Math.floor(secs / 60);
     const s = secs % 60;
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
+  const weightSupervisor = policy?.weight_supervisor ?? DEFAULT_WEIGHTS.weight_supervisor;
+  const weightReviewer = policy?.weight_reviewer ?? DEFAULT_WEIGHTS.weight_reviewer;
+  const weightCouncil = policy?.weight_council ?? DEFAULT_WEIGHTS.weight_council;
+  const weightLabels = `${Math.round(weightSupervisor * 100)}% GVHD + ${Math.round(weightReviewer * 100)}% GVPB + ${Math.round(weightCouncil * 100)}% Hội đồng`;
+
   const isChair = councilData?.my_role_code === 'CHAIR';
   const isSecretary = councilData?.my_role_code === 'SECRETARY';
   const canOperateSession = isChair || isSecretary;
+  const canManage = councilData?.can_manage ?? false;
 
   const currentDefendingProject = projects.find(
     (p) =>
@@ -161,6 +251,33 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
 
   // Set defense status (Chair / Secretary)
   const handleSetDefenseStatus = async (projectId: number, defenseStatus: string) => {
+    // Confirm before starting a turn
+    if (defenseStatus === 'DEFENDING') {
+      const project = projects.find((p) => p.id === projectId);
+      const confirmed = await confirmDialog(
+        `Bắt đầu lượt bảo vệ cho sinh viên ${project?.student_name || ''}?\n\nMã SV: ${project?.student_reg_no || ''}`,
+        { confirmText: '▶️ Bắt đầu' }
+      );
+      if (!confirmed) return;
+    }
+
+    // Confirm before ending a turn – warn if incomplete
+    if (defenseStatus === 'DEFENDED') {
+      const project = projects.find((p) => p.id === projectId);
+      const summary = project?.scoring_summary;
+      const submitted = summary?.submitted_count ?? 0;
+      const total = summary?.total_eligible_members ?? 0;
+      const incomplete = !summary?.is_fully_graded;
+      const warningLine = incomplete
+        ? `\n⚠️ Có thành viên chưa nộp điểm. Bạn vẫn có thể kết thúc và nhắc nộp điểm sau.`
+        : '';
+      const confirmed = await confirmDialog(
+        `Kết thúc lượt bảo vệ cho ${project?.student_name}?\n\nTiến độ chấm điểm Hội đồng: ${submitted} / ${total} thành viên đã nộp điểm.${warningLine}`,
+        { danger: true, confirmText: '⏹ Kết thúc lượt bảo vệ' }
+      );
+      if (!confirmed) return;
+    }
+
     try {
       setOperatingProjectId(projectId);
       const res = await apiClient.post(
@@ -173,12 +290,6 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
         { headers: getHeaders() }
       );
       notify.success(res.data.message || 'Đã cập nhật trạng thái bảo vệ!');
-      if (defenseStatus === 'DEFENDING') {
-        setTimerSeconds(15 * 60);
-        setIsTimerRunning(true);
-      } else if (defenseStatus === 'DEFENDED') {
-        setIsTimerRunning(false);
-      }
       await fetchData(true);
     } catch (err: any) {
       notifyError('Lỗi điều hành bảo vệ', err);
@@ -209,65 +320,82 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
     }
   };
 
-  const handleOpenScoreModal = (project: any) => {
-    setSelectedProject(project);
-    const initial = project.my_score
-      ? {
-          scorePres: project.my_score.score_presentation,
-          scoreContent: project.my_score.score_content,
-          scoreQa: project.my_score.score_qa,
-          scoreDemo: project.my_score.score_demo,
-          scoreComments: project.my_score.comments || '',
-        }
-      : {
-          scorePres: 2.5,
-          scoreContent: 2.5,
-          scoreQa: 1.5,
-          scoreDemo: 1.5,
-          scoreComments: '',
-        };
-    setScorePres(initial.scorePres);
-    setScoreContent(initial.scoreContent);
-    setScoreQa(initial.scoreQa);
-    setScoreDemo(initial.scoreDemo);
-    setScoreComments(initial.scoreComments);
-    initialScoreRef.current = initial;
+  const handleOpenScoreModal = (project: Gd6Project) => {
+    setScoreError(null);
+    setSelectedProjectId(project.id);
+    const myScore = project.my_score;
+    const initValues: Record<string, number | string> = {};
+    criteria.forEach((c) => {
+      const defaults: Record<string, number> = {
+        score_presentation: 2.5,
+        score_content: 2.5,
+        score_qa: 1.5,
+        score_demo: 1.5,
+      };
+      let val: number;
+      if (myScore) {
+        val = (myScore as any)[c.key] ?? defaults[c.key] ?? c.max / 2;
+      } else {
+        // Default to half of max, or hardcoded defaults
+        val = defaults[c.key] ?? Math.round(c.max / 2 * 10) / 10;
+      }
+      initValues[c.key] = val;
+    });
+    const initComments = myScore?.comments || '';
+    setScoreValues(initValues);
+    setScoreComments(initComments);
+    initialScoreRef.current = { values: { ...initValues }, comments: initComments };
     setShowScoreModal(true);
   };
 
   const handleScoreSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedProject) return;
+    setScoreError(null);
+
+    // Client-side validation using policy criteria
+    const numericValues: Record<string, number> = {};
+    for (const c of criteria) {
+      numericValues[c.key] = Number(scoreValues[c.key]);
+    }
+    const validationError = validateCouncilScores(numericValues, criteria);
+    if (validationError) {
+      setScoreError(validationError);
+      return;
+    }
 
     try {
       setSubmitting(true);
+      const payload: Record<string, any> = {
+        council_id: councilData?.id,
+        project_id: selectedProject.id,
+        comments: scoreComments,
+      };
+      // Map criteria keys to API field names
+      criteria.forEach((c) => {
+        payload[c.key] = Number(scoreValues[c.key]);
+      });
       const res = await apiClient.post(
         `${API_BASE}/council/submit-score/`,
-        {
-          council_id: councilData?.id,
-          project_id: selectedProject.id,
-          score_presentation: Number(scorePres),
-          score_content: Number(scoreContent),
-          score_qa: Number(scoreQa),
-          score_demo: Number(scoreDemo),
-          comments: scoreComments,
-        },
+        payload,
         { headers: getHeaders() }
       );
       notify.success(res.data.message || 'Đã chấm điểm thành công!');
       setShowScoreModal(false);
       fetchData(true);
     } catch (err: any) {
+      const msg = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Lỗi chấm điểm';
+      setScoreError(msg);
       notifyError('Lỗi chấm điểm', err);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleOpenSignModal = (project: any) => {
+  const handleOpenSignModal = (project: Gd6Project) => {
     setSignModalProject(project);
     const mySig = project.minutes_signatures?.members?.find(
-      (m: any) => Number(m.user_id) === Number(councilData?.my_user_id) && m.signed
+      (m) => Number(m.user_id) === Number(councilData?.my_user_id) && m.signed
     );
     setSignNote(mySig?.note || '');
   };
@@ -322,6 +450,22 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
 
   const handleExportCouncilMinutes = async () => {
     if (!councilData?.id) return;
+
+    // Warn if any project is not fully graded
+    const ungradedProjects = projects.filter(
+      (p) => !p.scoring_summary?.is_fully_graded && ['DEFENDING', 'DEFENDED', 'PASSED', 'FAILED'].includes(p.status)
+    );
+    if (ungradedProjects.length > 0) {
+      const projectList = ungradedProjects
+        .map((p) => `• ${p.student_name} – ${p.scoring_summary?.submitted_count ?? 0}/${p.scoring_summary?.total_eligible_members ?? 0} đã nộp`)
+        .join('\n');
+      const confirmed = await confirmDialog(
+        `Cảnh báo: ${ungradedProjects.length} đề tài chưa được chấm điểm đầy đủ:\n\n${projectList}\n\nBạn có muốn tiếp tục xuất biên bản không?`,
+        { confirmText: 'Xuất biên bản' }
+      );
+      if (!confirmed) return;
+    }
+
     try {
       setExportingMinutes(true);
       const blob = await apiService.exportCouncilMinutesPdf(councilData.id);
@@ -340,11 +484,35 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
     }
   };
 
-  const totalPreview =
-    (Number(scorePres) || 0) +
-    (Number(scoreContent) || 0) +
-    (Number(scoreQa) || 0) +
-    (Number(scoreDemo) || 0);
+  // Reorder: move a project up or down within the list
+  const handleReorder = async (projectId: number, direction: 'up' | 'down') => {
+    if (!councilData?.id) return;
+    const idx = projects.findIndex((p) => p.id === projectId);
+    if (idx < 0) return;
+    if (direction === 'up' && idx === 0) return;
+    if (direction === 'down' && idx === projects.length - 1) return;
+
+    // Optimistic update
+    const newProjects = [...projects];
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    [newProjects[idx], newProjects[swapIdx]] = [newProjects[swapIdx], newProjects[idx]];
+    setProjects(newProjects);
+
+    try {
+      setReorderingId(projectId);
+      await reorderProjects(councilData.id, newProjects.map((p) => p.id));
+      // Fetch to sync defense_order from server
+      await fetchData(true);
+    } catch (err: any) {
+      // Revert on error
+      setProjects(projects);
+      notifyError('Lỗi thay đổi thứ tự bảo vệ', err);
+    } finally {
+      setReorderingId(null);
+    }
+  };
+
+  const totalPreview = criteria.reduce((sum, c) => sum + (Number(scoreValues[c.key]) || 0), 0);
 
   const formatConflictType = (conflictType?: string) => {
     const code = (conflictType || '').toUpperCase();
@@ -353,14 +521,21 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
     return conflictType || 'Xung đột';
   };
 
-  const getMyProjectConflict = (project: any) => {
+  const getMyProjectConflict = (project: Gd6Project) => {
     if (!project || !councilData?.my_user_id) return null;
     const me = project.scoring_summary?.members_breakdown?.find(
-      (m: any) => Number(m.user_id) === Number(councilData.my_user_id)
+      (m) => Number(m.user_id) === Number(councilData.my_user_id)
     );
     if (!me) return null;
     if (me.is_supervisor) return 'GVHD';
     if (me.is_reviewer) return 'GVPB';
+    return null;
+  };
+
+  const getOutcomeBadge = (outcome: string) => {
+    if (outcome === 'PASSED') return <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">✅ Đạt</span>;
+    if (outcome === 'PASSED_WITH_REVISIONS') return <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/30">⚠️ Đạt CĐ</span>;
+    if (outcome === 'FAILED') return <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-red-500/10 text-red-700 dark:text-red-400 border border-red-500/30">❌ Không đạt</span>;
     return null;
   };
 
@@ -392,7 +567,9 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
     );
   }
 
-  const currentDefendingConflict = getMyProjectConflict(currentDefendingProject);
+  const currentDefendingConflict = currentDefendingProject
+    ? getMyProjectConflict(currentDefendingProject)
+    : null;
 
   return (
     <div className="space-y-6">
@@ -453,7 +630,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
             </button>
           )}
 
-          {/* Phase 6: Step 41 - Export Council Minutes PDF */}
+          {/* Export Council Minutes PDF */}
           <button
             onClick={handleExportCouncilMinutes}
             disabled={exportingMinutes}
@@ -461,7 +638,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
             title="Xuất biên bản tổng hợp điểm bảo vệ của Hội đồng chuẩn định dạng PDF"
           >
             <span>📄</span>
-            <span>{exportingMinutes ? <><span className="m-spinner" aria-hidden="true" /> Đang xuất PDF...</> : 'Xuất Biên Bản Hội Đồng (PDF)'}</span>
+            <span>{exportingMinutes ? 'Đang xuất PDF...' : 'Xuất Biên Bản Hội Đồng (PDF)'}</span>
           </button>
 
           {/* Live Sync Toggle */}
@@ -494,7 +671,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
             Theo quy chế đào tạo UTC, thành viên có xung đột lợi ích <strong>không được phép chấm điểm Hội đồng</strong> cho đề tài đó.
           </p>
           <div className="mt-1 space-y-1.5">
-            {councilData.conflicts?.map((c: any, i: number) => (
+            {councilData.conflicts?.map((c, i) => (
               <div key={i} className="utc-live-conflict-item text-xs rounded px-3 py-1.5 flex items-center justify-between gap-2">
                 <span>• {c.message}</span>
                 <span className="font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-red-600/15 text-red-700 dark:text-red-300 border border-red-500/30 font-bold">
@@ -520,34 +697,13 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
               </span>
             </div>
 
-            {/* Live Presentation Timer */}
+            {/* Server-based Elapsed Timer */}
             <div className="flex items-center gap-3 utc-live-subsurface px-4 py-2 rounded-xl">
-              <span className="text-xs utc-live-muted">Thời gian trình bày:</span>
-              <span className={`font-mono text-xl font-black ${timerSeconds < 180 ? 'text-red-500 animate-pulse' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                ⏱ {formatTimer(timerSeconds)}
+              <span className="text-xs utc-live-muted">Thời gian bảo vệ:</span>
+              <span className={`font-mono text-xl font-black ${elapsedSeconds >= 15 * 60 ? 'text-red-500 animate-pulse' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                ⏱ {formatElapsed(elapsedSeconds)}
               </span>
-              <div className="flex items-center gap-1.5 ml-2 pl-2 border-l border-slate-300 dark:border-slate-700">
-                <button
-                  onClick={() => setIsTimerRunning(!isTimerRunning)}
-                  className="px-2 py-1 utc-live-btn-neutral text-xs rounded"
-                >
-                  {isTimerRunning ? '⏸ Dừng' : '▶️ Chạy'}
-                </button>
-                <button
-                  onClick={() => setTimerSeconds(15 * 60)}
-                  className="px-2 py-1 utc-live-btn-neutral text-xs rounded"
-                  title="Đặt lại 15 phút"
-                >
-                  15p
-                </button>
-                <button
-                  onClick={() => setTimerSeconds((prev) => prev + 5 * 60)}
-                  className="px-2 py-1 utc-live-btn-neutral text-xs rounded"
-                  title="Cộng thêm 5 phút"
-                >
-                  +5p
-                </button>
-              </div>
+              <span className="text-xs utc-live-muted">(từ máy chủ)</span>
             </div>
           </div>
 
@@ -633,7 +789,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                     onClick={() => handleRemindScoring(currentDefendingProject.id)}
                     className="w-full px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition"
                   >
-                    🔔 Nhắc nộp điểm ({currentDefendingProject.scoring_summary.pending_count} thành viên chưa nộp)
+                    🔔 Nhắc nộp điểm ({currentDefendingProject.scoring_summary!.pending_count} thành viên chưa nộp)
                   </button>
                 )}
               </div>
@@ -659,7 +815,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
       <div className="utc-live-surface rounded-xl p-5 shadow-md space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold text-base utc-live-title">Danh sách Sinh viên bảo vệ trong Hội đồng</h3>
-          <span className="text-xs utc-live-muted">Trọng số tính điểm: 30% GVHD + 20% GVPB + 50% Hội đồng</span>
+          <span className="text-xs utc-live-muted">Trọng số tính điểm: {weightLabels}</span>
         </div>
 
         <div className="space-y-3">
@@ -670,10 +826,10 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
               !isCurrentlyDefending &&
               (['DEFENDED', 'COMPLETED'].includes(p.defense_status) ||
                 ['DEFENDED', 'PASSED', 'FAILED'].includes(p.status) ||
-                // Hội đồng đã chấm đủ điểm => coi như đã bảo vệ xong, không cho bắt đầu lại
                 Boolean(p.scoring_summary?.is_fully_graded));
             const isMatrixOpen = expandedMatrixId === p.id;
             const myConflictRole = getMyProjectConflict(p);
+            const canReorder = canManage && !councilData.is_finalized && !isCurrentlyDefending;
 
             return (
               <div
@@ -687,6 +843,28 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                 <div className="p-4 flex flex-wrap items-center justify-between gap-4">
                   <div className="space-y-1.5 max-w-2xl">
                     <div className="flex flex-wrap items-center gap-2">
+                      {/* Reorder buttons */}
+                      {canReorder && (
+                        <div className="flex flex-col gap-0.5">
+                          <button
+                            disabled={idx === 0 || reorderingId === p.id}
+                            onClick={() => handleReorder(p.id, 'up')}
+                            className="text-[10px] px-1 py-0.5 rounded utc-live-btn-neutral disabled:opacity-30 leading-none"
+                            title="Di chuyển lên"
+                          >
+                            ▲
+                          </button>
+                          <button
+                            disabled={idx === projects.length - 1 || reorderingId === p.id}
+                            onClick={() => handleReorder(p.id, 'down')}
+                            className="text-[10px] px-1 py-0.5 rounded utc-live-btn-neutral disabled:opacity-30 leading-none"
+                            title="Di chuyển xuống"
+                          >
+                            ▼
+                          </button>
+                        </div>
+                      )}
+
                       <span className="text-xs font-bold utc-live-muted">{idx + 1}.</span>
                       <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">{p.student_reg_no}</span>
                       <span className="font-bold text-sm utc-live-title">{p.student_name}</span>
@@ -712,10 +890,13 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                         </span>
                       )}
 
+                      {/* Defense outcome badge */}
+                      {p.defense_outcome && getOutcomeBadge(p.defense_outcome)}
+
                       {p.has_conflict && (
                         <span
                           className="px-2 py-0.5 rounded text-xs font-bold bg-red-500/15 text-red-600 dark:text-red-400 border border-red-500/40 flex items-center gap-1"
-                          title={p.conflicts?.map((c: any) => c.message).join('\n')}
+                          title={p.conflicts?.map((c) => c.message).join('\n')}
                         >
                           ⚠️ Xung đột ({p.conflicts?.length})
                         </span>
@@ -736,7 +917,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
 
                     {p.has_conflict && p.conflicts && p.conflicts.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 pt-1">
-                        {p.conflicts.map((c: any, ci: number) => (
+                        {p.conflicts.map((c, ci) => (
                           <span key={ci} className="text-[11px] bg-red-500/10 text-red-600 dark:text-red-300 border border-red-500/20 rounded px-2 py-0.5">
                             ⚠️ {c.message}
                           </span>
@@ -761,7 +942,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                     {hasMyScore ? (
                       <div className="text-right mr-1">
                         <span className="text-xs utc-live-muted">Điểm của Thầy/Cô:</span>
-                        <p className="text-base font-bold text-emerald-600 dark:text-emerald-400">{p.my_score.total_score} / 10đ</p>
+                        <p className="text-base font-bold text-emerald-600 dark:text-emerald-400">{p.my_score!.total_score} / 10đ</p>
                       </div>
                     ) : myConflictRole ? (
                       <span className="text-xs utc-live-muted italic mr-1">Không chấm (xung đột)</span>
@@ -782,6 +963,15 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                       👁️ Ma trận điểm
                     </button>
 
+                    {/* Score History Button */}
+                    <button
+                      onClick={() => setScoreHistoryProject(p)}
+                      className="px-3 py-2 rounded-lg text-xs font-medium border utc-live-btn-neutral transition"
+                      title="Xem lịch sử thay đổi điểm"
+                    >
+                      📋 Lịch sử điểm
+                    </button>
+
                     {/* Secretary / Chair Reminder Button */}
                     {canOperateSession && (p.scoring_summary?.pending_count || 0) > 0 && (
                       <button
@@ -790,7 +980,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                         className="px-3 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-400 border border-amber-500/30 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
                         title="Gửi thông báo & email nhắc nhở thành viên chưa nộp điểm"
                       >
-                        🔔 Nhắc nộp điểm ({p.scoring_summary.pending_count})
+                        🔔 Nhắc nộp điểm ({p.scoring_summary!.pending_count})
                       </button>
                     )}
 
@@ -824,7 +1014,27 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                       </>
                     )}
 
-                    {/* Grade Button - Accurate per-user conflict check (Item 32) */}
+                    {/* Outcome Form button – managers only, for DEFENDED/PASSED/FAILED projects */}
+                    {canManage && ['DEFENDED', 'PASSED', 'FAILED'].includes(p.status) && (
+                      <button
+                        onClick={() => setOutcomeProject(p)}
+                        className="px-3.5 py-2 rounded-lg bg-purple-600/10 hover:bg-purple-600/20 text-purple-700 dark:text-purple-300 border border-purple-500/30 text-xs font-semibold transition"
+                        title="Nhập kết quả bảo vệ chính thức"
+                      >
+                        📋 Kết quả BV
+                      </button>
+                    )}
+
+                    {/* Minutes Editor button */}
+                    <button
+                      onClick={() => setMinutesProject(p)}
+                      className="px-3.5 py-2 rounded-lg bg-teal-600/10 hover:bg-teal-600/20 text-teal-700 dark:text-teal-300 border border-teal-500/30 text-xs font-semibold transition"
+                      title="Mở biên bản bảo vệ"
+                    >
+                      📝 Biên bản
+                    </button>
+
+                    {/* Grade Button - Accurate per-user conflict check */}
                     {myConflictRole ? (
                       <button
                         disabled
@@ -889,7 +1099,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-                      {p.scoring_summary?.members_breakdown?.map((m: any) => {
+                      {p.scoring_summary?.members_breakdown?.map((m) => {
                         const isExempt = Boolean(m.is_supervisor || m.is_reviewer);
                         const exemptLabel = m.is_supervisor ? 'GVHD - Không chấm' : 'GVPB - Không chấm';
                         return (
@@ -934,7 +1144,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                           onClick={() => handleRemindScoring(p.id)}
                           className="px-3 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
                         >
-                          🔔 Gửi nhắc nhở ngay tới {p.scoring_summary.pending_count} thành viên chưa nộp điểm
+                          🔔 Gửi nhắc nhở ngay tới {p.scoring_summary!.pending_count} thành viên chưa nộp điểm
                         </button>
                       </div>
                     )}
@@ -947,7 +1157,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
       </div>
 
       {/* Modal Live Grading Form */}
-      {showScoreModal && (
+      {showScoreModal && selectedProject && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50" onClick={handleScoreOverlayClick}>
           <div className="utc-live-surface p-6 rounded-xl max-w-lg w-full shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
             <div>
@@ -968,73 +1178,24 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
 
             <form onSubmit={handleScoreSubmit} className="space-y-4">
               <div className="space-y-3 p-4 utc-live-subsurface rounded-xl text-xs">
-                <div>
-                  <div className="flex justify-between font-medium utc-live-body mb-1">
-                    <span>1. Kỹ năng Thuyết trình & Báo cáo</span>
-                    <span className="font-bold text-blue-600 dark:text-blue-400">{scorePres} / 3.0đ</span>
+                {criteria.map((c, idx) => (
+                  <div key={c.key}>
+                    <div className="flex justify-between font-medium utc-live-body mb-1">
+                      <span>{idx + 1}. {c.label}</span>
+                      <span className="font-bold text-blue-600 dark:text-blue-400">{scoreValues[c.key]} / {c.max}đ</span>
+                    </div>
+                    <input
+                      type="range"
+                      step="0.1"
+                      min="0"
+                      max={c.max}
+                      value={scoreValues[c.key] ?? 0}
+                      disabled={councilData.is_locked}
+                      onChange={(e) => setScoreValues((prev) => ({ ...prev, [c.key]: e.target.value }))}
+                      className="w-full h-1.5 bg-slate-300 dark:bg-slate-800 rounded-lg appearance-none cursor-pointer disabled:opacity-50"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    step="0.1"
-                    min="0"
-                    max="3.0"
-                    value={scorePres}
-                    disabled={councilData.is_locked}
-                    onChange={(e) => setScorePres(e.target.value)}
-                    className="w-full h-1.5 bg-slate-300 dark:bg-slate-800 rounded-lg appearance-none cursor-pointer disabled:opacity-50"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between font-medium utc-live-body mb-1">
-                    <span>2. Chất lượng nội dung chuyên môn đồ án</span>
-                    <span className="font-bold text-blue-600 dark:text-blue-400">{scoreContent} / 3.0đ</span>
-                  </div>
-                  <input
-                    type="range"
-                    step="0.1"
-                    min="0"
-                    max="3.0"
-                    value={scoreContent}
-                    disabled={councilData.is_locked}
-                    onChange={(e) => setScoreContent(e.target.value)}
-                    className="w-full h-1.5 bg-slate-300 dark:bg-slate-800 rounded-lg appearance-none cursor-pointer disabled:opacity-50"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between font-medium utc-live-body mb-1">
-                    <span>3. Trả lời câu hỏi phản biện</span>
-                    <span className="font-bold text-blue-600 dark:text-blue-400">{scoreQa} / 2.0đ</span>
-                  </div>
-                  <input
-                    type="range"
-                    step="0.1"
-                    min="0"
-                    max="2.0"
-                    value={scoreQa}
-                    disabled={councilData.is_locked}
-                    onChange={(e) => setScoreQa(e.target.value)}
-                    className="w-full h-1.5 bg-slate-300 dark:bg-slate-800 rounded-lg appearance-none cursor-pointer disabled:opacity-50"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex justify-between font-medium utc-live-body mb-1">
-                    <span>4. Sản phẩm Demo / Ứng dụng thực nghiệm</span>
-                    <span className="font-bold text-blue-600 dark:text-blue-400">{scoreDemo} / 2.0đ</span>
-                  </div>
-                  <input
-                    type="range"
-                    step="0.1"
-                    min="0"
-                    max="2.0"
-                    value={scoreDemo}
-                    disabled={councilData.is_locked}
-                    onChange={(e) => setScoreDemo(e.target.value)}
-                    className="w-full h-1.5 bg-slate-300 dark:bg-slate-800 rounded-lg appearance-none cursor-pointer disabled:opacity-50"
-                  />
-                </div>
+                ))}
 
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between items-center">
                   <span className="font-bold text-sm utc-live-title">Tổng điểm Hội đồng (Thang 10):</span>
@@ -1056,6 +1217,10 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                 />
               </div>
 
+              {scoreError && (
+                <p className="text-xs text-red-500 p-2 bg-red-500/10 rounded-lg border border-red-500/20">{scoreError}</p>
+              )}
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -1070,7 +1235,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                     disabled={submitting}
                     className="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-md shadow-emerald-600/30 disabled:opacity-50"
                   >
-                    {submitting ? <><span className="m-spinner" aria-hidden="true" /> Đang lưu...</> : 'Xác nhận Điểm Chấm'}
+                    {submitting ? 'Đang lưu...' : 'Xác nhận Điểm Chấm'}
                   </button>
                 )}
               </div>
@@ -1111,7 +1276,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                 </span>
               </div>
               <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                {(signModalProject.minutes_signatures?.members || []).map((m: any) => (
+                {(signModalProject.minutes_signatures?.members || []).map((m) => (
                   <div
                     key={m.member_id}
                     className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs ${
@@ -1171,6 +1336,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
         </div>
       )}
 
+      {/* Eval Sheet Modal */}
       {evalSheetProject && (
         <UTCEvaluationSheetModal
           isOpen={Boolean(evalSheetProject)}
@@ -1185,9 +1351,9 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
             reviewerName: evalSheetProject.reviewer?.full_name || undefined,
             committeeName:
               evalSheetProject.scoring_summary?.members_breakdown?.find(
-                (m: any) => m.role_code === 'CHAIR' || (m.role || '').toLowerCase().includes('chủ tịch')
+                (m) => m.role_code === 'CHAIR' || (m.role || '').toLowerCase().includes('chủ tịch')
               )?.name ||
-              councilData?.members?.find((m: any) => m.role_code === 'CHAIR')?.name ||
+              councilData?.members?.find((m) => m.role_code === 'CHAIR')?.name ||
               councilData?.council_name ||
               undefined,
             supervisorScore: evalSheetProject.supervisor_score ?? null,
@@ -1197,10 +1363,10 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                 return Number(evalSheetProject.final_grade.council_avg_score);
               }
               const submitted = (evalSheetProject.scoring_summary?.members_breakdown || []).filter(
-                (m: any) => !m.is_supervisor && !m.is_reviewer && m.has_submitted && m.total_score != null
+                (m) => !m.is_supervisor && !m.is_reviewer && m.has_submitted && m.total_score != null
               );
               if (submitted.length === 0) return null;
-              const avg = submitted.reduce((acc: number, m: any) => acc + Number(m.total_score), 0) / submitted.length;
+              const avg = submitted.reduce((acc, m) => acc + Number(m.total_score), 0) / submitted.length;
               return Math.round(avg * 100) / 100;
             })(),
             finalScore10: evalSheetProject.final_grade?.final_score_10 ?? null,
@@ -1209,7 +1375,40 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
           }}
         />
       )}
+
+      {/* Outcome Form Modal */}
+      {outcomeProject && (
+        <OutcomeForm
+          projectId={outcomeProject.id}
+          projectTitle={outcomeProject.topic_title_vi}
+          studentName={outcomeProject.student_name}
+          currentOutcome={outcomeProject.defense_outcome}
+          currentRequirements={outcomeProject.revision_requirements}
+          currentDeadline={outcomeProject.revision_deadline}
+          onClose={() => setOutcomeProject(null)}
+          onSaved={() => fetchData(true)}
+        />
+      )}
+
+      {/* Minutes Editor Modal */}
+      {minutesProject && (
+        <MinutesEditor
+          projectId={minutesProject.id}
+          projectTitle={minutesProject.topic_title_vi}
+          studentName={minutesProject.student_name}
+          canEdit={canManage && !councilData.is_locked}
+          onClose={() => setMinutesProject(null)}
+        />
+      )}
+
+      {/* Score History Modal */}
+      {scoreHistoryProject && (
+        <ScoreHistoryModal
+          projectId={scoreHistoryProject.id}
+          projectTitle={scoreHistoryProject.topic_title_vi}
+          onClose={() => setScoreHistoryProject(null)}
+        />
+      )}
     </div>
   );
 };
-

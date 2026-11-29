@@ -516,6 +516,9 @@ class GraduationProject(models.Model):
         ("OUTLINE_APPROVED", "Đề cương đã duyệt"),
         ("IN_PROGRESS", "Đang thực hiện đồ án"),
         ("DEFENSE_READY", "Đủ điều kiện bảo vệ"),
+        ("WAITING", "Chờ bảo vệ"),
+        ("DEFENDING", "Đang bảo vệ"),
+        ("DEFENDED", "Đã bảo vệ - chờ tổng hợp điểm"),
         ("PASSED", "Bảo vệ thành công - Đạt"),
         ("FAILED", "Không đạt"),
         ("DEFERRED", "Bảo lưu đồ án"),
@@ -586,6 +589,23 @@ class GraduationProject(models.Model):
     is_eligible_for_defense = models.BooleanField(default=False)
     reviewer_score = models.FloatField(null=True, blank=True)
     reviewer_feedback = models.TextField(blank=True, null=True)
+
+    # ---- GĐ6: Điều hành buổi bảo vệ & kết luận Hội đồng ----
+    DEFENSE_OUTCOME_CHOICES = (
+        ("", "Chưa có kết luận"),
+        ("PASSED", "Đạt"),
+        ("PASSED_WITH_REVISIONS", "Đạt - yêu cầu chỉnh sửa"),
+        ("FAILED", "Không đạt"),
+    )
+    defense_started_at = models.DateTimeField(null=True, blank=True)
+    defense_ended_at = models.DateTimeField(null=True, blank=True)
+    defense_order = models.PositiveIntegerField(null=True, blank=True)
+    defense_outcome = models.CharField(max_length=32, choices=DEFENSE_OUTCOME_CHOICES, blank=True, default="")
+    revision_requirements = models.TextField(blank=True, default="")
+    revision_deadline = models.DateField(null=True, blank=True)
+    revision_submitted_at = models.DateTimeField(null=True, blank=True)
+    revision_note = models.TextField(blank=True, default="")
+    revision_approved_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -916,6 +936,10 @@ class DefenseCouncil(models.Model):
     session_time = models.CharField(max_length=50, choices=SESSION_CHOICES, default="MORNING")
     defense_room = models.CharField(max_length=100, blank=True, null=True)
     is_finalized = models.BooleanField(default=False)
+    locked_at = models.DateTimeField(null=True, blank=True)
+    locked_by = models.ForeignKey(
+        CustomUser, on_delete=models.SET_NULL, null=True, blank=True, related_name="locked_defense_councils"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -1389,3 +1413,126 @@ except ImportError:
 
 # Tính năng mở rộng: phiên bản bài nộp, rubric, lịch, lưu trữ đồ án
 from .feature_models import *  # noqa: F401, F403, E402
+
+
+# ==============================================================================
+# GĐ6 MỞ RỘNG: LỊCH SỬ ĐIỂM, NỘI DUNG BIÊN BẢN, PHÚC KHẢO / BẢO VỆ LẠI
+# (Bảng dùng chung giữa Client & Admin backend - giữ nội dung 2 file giống hệt)
+# ==============================================================================
+
+class ScoreChangeLog(models.Model):
+    """Lịch sử mọi thay đổi điểm GĐ6 (chỉ ghi thêm, không sửa/xoá)."""
+    CHANGE_TYPE_CHOICES = (
+        ("COUNCIL_SCORE", "Điểm thành viên Hội đồng"),
+        ("SUPERVISOR_SCORE", "Điểm GVHD"),
+        ("REVIEWER_SCORE", "Điểm GVPB"),
+        ("FINAL_GRADE", "Điểm tổng kết"),
+        ("COUNCIL_LOCK", "Khoá điểm Hội đồng"),
+        ("COUNCIL_UNLOCK", "Mở khoá điểm Hội đồng"),
+        ("COUNCIL_REOPEN", "Mở lại Hội đồng (Admin)"),
+        ("OUTCOME", "Kết luận Hội đồng"),
+        ("RE_DEFENSE", "Bảo vệ lại"),
+    )
+    project = models.ForeignKey(
+        GraduationProject, on_delete=models.CASCADE, null=True, blank=True, related_name="score_change_logs"
+    )
+    council = models.ForeignKey(
+        DefenseCouncil, on_delete=models.SET_NULL, null=True, blank=True, related_name="score_change_logs"
+    )
+    member = models.ForeignKey(
+        CouncilMember, on_delete=models.SET_NULL, null=True, blank=True, related_name="score_change_logs"
+    )
+    changed_by = models.ForeignKey(
+        CustomUser, on_delete=models.SET_NULL, null=True, blank=True, related_name="score_change_logs"
+    )
+    change_type = models.CharField(max_length=32, choices=CHANGE_TYPE_CHOICES)
+    old_value = models.TextField(blank=True, default="")
+    new_value = models.TextField(blank=True, default="")
+    reason = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "app_scorechangelog"
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Lịch sử thay đổi điểm"
+        verbose_name_plural = "Lịch sử thay đổi điểm"
+
+    @classmethod
+    def record(cls, change_type, project=None, council=None, member=None, changed_by=None,
+               old=None, new=None, reason=""):
+        import json as _json
+
+        def _dump(v):
+            if v is None:
+                return ""
+            if isinstance(v, str):
+                return v
+            return _json.dumps(v, ensure_ascii=False, default=str)
+
+        if changed_by is not None and not getattr(changed_by, "pk", None):
+            changed_by = None
+        return cls.objects.create(
+            change_type=change_type, project=project, council=council, member=member,
+            changed_by=changed_by, old_value=_dump(old), new_value=_dump(new), reason=reason or "",
+        )
+
+    def __str__(self):
+        return f"{self.change_type} #{self.pk}"
+
+
+class DefenseMinutes(models.Model):
+    """Nội dung Biên bản bảo vệ của từng sinh viên (Thư ký / Chủ tịch ghi)."""
+    project = models.OneToOneField(GraduationProject, on_delete=models.CASCADE, related_name="defense_minutes")
+    council = models.ForeignKey(
+        DefenseCouncil, on_delete=models.SET_NULL, null=True, blank=True, related_name="defense_minutes"
+    )
+    questions = models.TextField(blank=True, default="")
+    answers = models.TextField(blank=True, default="")
+    conclusion = models.TextField(blank=True, default="")
+    updated_by = models.ForeignKey(
+        CustomUser, on_delete=models.SET_NULL, null=True, blank=True, related_name="edited_defense_minutes"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "app_defenseminutes"
+        verbose_name = "Nội dung biên bản bảo vệ"
+        verbose_name_plural = "Nội dung biên bản bảo vệ"
+
+    def __str__(self):
+        return f"Biên bản đồ án #{self.project_id}"
+
+
+class GradeAppeal(models.Model):
+    """Đơn phúc khảo điểm / xin bảo vệ lại của sinh viên."""
+    APPEAL_TYPE_CHOICES = (
+        ("REVIEW", "Phúc khảo điểm"),
+        ("RE_DEFENSE", "Xin bảo vệ lại"),
+    )
+    STATUS_CHOICES = (
+        ("PENDING", "Chờ xử lý"),
+        ("APPROVED", "Chấp nhận"),
+        ("REJECTED", "Từ chối"),
+    )
+    project = models.ForeignKey(GraduationProject, on_delete=models.CASCADE, related_name="grade_appeals")
+    requested_by = models.ForeignKey(
+        CustomUser, on_delete=models.SET_NULL, null=True, blank=True, related_name="grade_appeals"
+    )
+    appeal_type = models.CharField(max_length=20, choices=APPEAL_TYPE_CHOICES, default="REVIEW")
+    reason = models.TextField()
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING", db_index=True)
+    decision_note = models.TextField(blank=True, default="")
+    decided_by = models.ForeignKey(
+        CustomUser, on_delete=models.SET_NULL, null=True, blank=True, related_name="decided_grade_appeals"
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "app_gradeappeal"
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Đơn phúc khảo / bảo vệ lại"
+        verbose_name_plural = "Đơn phúc khảo / bảo vệ lại"
+
+    def __str__(self):
+        return f"{self.appeal_type} #{self.pk} ({self.status})"

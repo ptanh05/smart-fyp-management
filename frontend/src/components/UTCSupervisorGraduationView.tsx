@@ -1,5 +1,6 @@
 import { notify, notifyError, confirmDialog, promptDialog } from '../utils/notify';
 import React, { useState, useEffect, useMemo } from 'react';
+import { approveRevision } from '../services/gd6Api';
 import { TablePagination } from './TablePagination';
 import { getRelativeTime, formatDateVN, getTodayDateStr } from '../utils/dateUtils';
 import { useModalGuard } from '../utils/modalHooks';
@@ -264,6 +265,28 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
   const [revVerdict, setRevVerdict] = useState<'APPROVED' | 'CONDITIONAL' | 'REJECTED'>('APPROVED');
 
   // Supervision Meeting Logs & Tasks Modal State
+  const [approvingRevisionId, setApprovingRevisionId] = useState<number | null>(null);
+
+  const handleApproveRevision = async (projectId: number, approved: boolean) => {
+    const note = approved
+      ? (prompt('Ghi chú duyệt chỉnh sửa (tùy chọn):') ?? '')
+      : (prompt('Lý do từ chối chỉnh sửa:') ?? '');
+    if (!approved && !note.trim()) {
+      notify.warning('Vui lòng nhập lý do từ chối.');
+      return;
+    }
+    try {
+      setApprovingRevisionId(projectId);
+      const res = await approveRevision(projectId, { approved, note: note.trim() });
+      notify.success(res.message || (approved ? 'Đã duyệt chỉnh sửa!' : 'Đã từ chối chỉnh sửa.'));
+      await fetchData();
+    } catch (err: any) {
+      notifyError('Lỗi duyệt chỉnh sửa', err);
+    } finally {
+      setApprovingRevisionId(null);
+    }
+  };
+
   const [showSupervisionModal, setShowSupervisionModal] = useState(false);
   const [supervisionProject, setSupervisionProject] = useState<any>(null);
   const [supervisionLogs, setSupervisionLogs] = useState<any[]>([]);
@@ -1169,6 +1192,30 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                                 title="Khoa yêu cầu sửa / từ chối đề tài"
                               >
                                 <span>✕</span> Từ chối
+                              </button>
+                            </div>
+                          )}
+                          {/* GD6: Approve/reject student revision submission */}
+                          {p.revision_submitted_at && !p.revision_approved_at && (
+                            <div className="flex items-center gap-1.5 pt-1">
+                              <span className="inline-flex px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300 text-[11px] font-semibold">
+                                📄 Sinh viên đã nộp chỉnh sửa
+                              </span>
+                              <button
+                                onClick={() => handleApproveRevision(p.id, true)}
+                                disabled={approvingRevisionId === p.id}
+                                className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 text-[11px] font-bold transition flex items-center gap-1 shadow-sm"
+                                title="Duyệt chỉnh sửa đồ án của sinh viên"
+                              >
+                                <span>✓</span> Duyệt chỉnh sửa
+                              </button>
+                              <button
+                                onClick={() => handleApproveRevision(p.id, false)}
+                                disabled={approvingRevisionId === p.id}
+                                className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 text-[11px] font-bold transition flex items-center gap-1 shadow-sm"
+                                title="Yêu cầu sinh viên chỉnh sửa thêm"
+                              >
+                                <span>✕</span> Chưa đạt
                               </button>
                             </div>
                           )}
