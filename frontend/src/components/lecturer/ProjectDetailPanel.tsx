@@ -9,7 +9,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { apiService } from '../../services/api';
 import type { LecturerWorkloadItem, SubmissionVersion } from '../../services/api';
 import { notify, notifyError } from '../../utils/notify';
-import { safeExternalUrl } from '../../utils/safeUrl';
 
 const KIND_LABELS: Record<string, string> = {
   OUTLINE: 'Đề cương',
@@ -188,11 +187,14 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
                     {/* Download link */}
                     {v.file_url && (
                       <a
-                        href={safeExternalUrl(v.file_url)}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        href={v.file_url}
                         className="utc-btn text-[11px] py-1 px-2"
-                        onClick={(e) => !safeExternalUrl(v.file_url) && e.preventDefault()}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          void apiService.downloadFile(v.file_url!, v.original_name).catch((err) => {
+                            notifyError('Không thể tải tệp', err);
+                          });
+                        }}
                       >
                         Tải về
                       </a>

@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { apiService } from '../services/api';
 import type { SubmissionKind, SubmissionVersion, TopicSimilarityResult } from '../services/api';
 import { notify, notifyError, promptDialog } from '../utils/notify';
-import { safeExternalUrl } from '../utils/safeUrl';
 import './FeatureExtensions.css';
 
 const KIND_LABELS: Record<SubmissionKind, string> = {
@@ -187,20 +186,23 @@ export function SubmissionVersionsPanel({
       ) : (
         <div className="utc-version-list">
           {versions.map((v) => {
-            const href = safeExternalUrl(v.file_url);
             return (
               <div key={v.id} className="utc-version-item">
                 <div className="utc-version-item-header">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="utc-version-badge">v{v.version_no}</span>
                     <span className="utc-version-kind">{KIND_LABELS[v.kind]}</span>
-                    {href ? (
+                    {v.file_url ? (
                       <a
-                        href={href}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        href={v.file_url}
                         className="utc-version-filename"
                         title={v.original_name}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          void apiService.downloadFile(v.file_url!, v.original_name).catch((err) => {
+                            notifyError('Không thể tải tệp', err);
+                          });
+                        }}
                       >
                         📄 {v.original_name} ↗
                       </a>
