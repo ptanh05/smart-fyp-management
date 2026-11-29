@@ -329,6 +329,7 @@ if not DEBUG:
     SECURE_HSTS_PRELOAD = False
 
 CORS_ALLOW_CREDENTIALS = True
+CORS_EXPOSE_HEADERS = ["Content-Disposition", "Content-Length", "Content-Type"]
 CORS_ALLOW_ALL_ORIGINS = env.bool("CORS_ALLOW_ALL_ORIGINS", default=False)
 raw_cors = env.list("CORS_ALLOWED_ORIGINS", default=["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"]) or []
 CORS_ALLOWED_ORIGINS = [origin.rstrip("/").strip() for origin in raw_cors if origin.strip()]

@@ -17,6 +17,7 @@ from ..models import (
     AcademicBatch,
     AuditLog,
     BatchMilestone,
+    DefenseScheduleSlot,
 )
 
 class ProjectTopicAreaSerializer(serializers.ModelSerializer):
@@ -495,6 +496,7 @@ class GraduationProjectDetailSerializer(serializers.ModelSerializer):
     signed_outline_file = serializers.SerializerMethodField()
     signed_outline_file_url = serializers.SerializerMethodField()
     supervisor_score_is_draft = serializers.SerializerMethodField()
+    defense_schedule = serializers.SerializerMethodField()
 
     class Meta:
         model = GraduationProject
@@ -513,6 +515,7 @@ class GraduationProjectDetailSerializer(serializers.ModelSerializer):
             "defense_room",
             "session_date",
             "session_time",
+            "defense_schedule",
             "batch",
             "topic_category",
             "topic_category_name",
@@ -559,6 +562,48 @@ class GraduationProjectDetailSerializer(serializers.ModelSerializer):
         # `signed_outline_file` trên model là property trả về object stub, không serialize JSON được
         # (gây lỗi 500 với mọi đồ án đã nộp đề cương ký). Trả về URL dạng chuỗi như frontend đang dùng.
         return self.get_signed_outline_file_url(obj) or None
+
+    def get_defense_schedule(self, obj):
+        """Return the student's exact slot, not only the council-wide session."""
+        try:
+            slot = obj.schedule_slot
+        except (DefenseScheduleSlot.DoesNotExist, AttributeError):
+            slot = None
+
+        council = slot.council if slot else obj.council
+        if not slot and not council:
+            return None
+
+        def format_time(value):
+            return value.strftime("%H:%M") if value else None
+
+        defense_date = slot.slot_date if slot and slot.slot_date else (council.session_date if council else None)
+
+        members = []
+        if council:
+            for member in council.members.all().order_by("id"):
+                full_name = member.user.get_full_name() or member.user.username
+                academic_title = getattr(member.supervisor, "academic_title", "") if member.supervisor_id else ""
+                members.append({
+                    "id": member.id,
+                    "name": f"{academic_title} {full_name}".strip(),
+                    "role": member.role,
+                    "role_display": member.get_role_display(),
+                })
+
+        return {
+            "slot_id": slot.id if slot else None,
+            "order_number": slot.order_number if slot else None,
+            "date": defense_date.isoformat() if defense_date else None,
+            "start_time": format_time(slot.start_time) if slot else None,
+            "end_time": format_time(slot.end_time) if slot else None,
+            "room": (slot.room if slot and slot.room else (council.defense_room if council else "")) or "",
+            "session": council.get_session_time_display() if council else "",
+            "council_id": council.id if council else None,
+            "council_name": council.council_name if council else "",
+            "is_finalized": bool(council.is_finalized) if council else False,
+            "members": members,
+        }
 
     def get_signed_outline_file_url(self, obj):
         path = str(obj.outline_pdf_path or "").strip()

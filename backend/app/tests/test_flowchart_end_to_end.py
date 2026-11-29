@@ -470,7 +470,22 @@ class FlowchartEndToEndTests(APITestCase):
         }, format="json")
         self.assertEqual(res_rev.status_code, status.HTTP_200_OK)
 
-        # 4. Sau khi SV sửa xong, GV review: Đạt (ACCEPTED)
+        # 4. Không được duyệt lại bản cũ khi đang chờ SV sửa.
+        res_comp = self.client.post(f"/app/supervisor/tasks/{task_id}/review/", {
+            "verdict": "ACCEPTED",
+            "notes": "Bản thiết kế đạt yêu cầu"
+        }, format="json")
+        self.assertEqual(res_comp.status_code, status.HTTP_409_CONFLICT)
+
+        # 5. SV nộp bản sửa, sau đó GV mới được review Đạt.
+        self.client.force_authenticate(user=u_sv)
+        res_resubmit = self.client.post(f"/app/student/tasks/{task_id}/submit-deliverable/", {
+            "student_notes": "Đã chuẩn hóa lại mô hình tới 3NF",
+            "deliverable_file": SimpleUploadedFile("erd_v2.pdf", b"%PDF-dummy-v2", content_type="application/pdf")
+        }, format="multipart")
+        self.assertEqual(res_resubmit.status_code, status.HTTP_200_OK)
+
+        self.client.force_authenticate(user=u_gv)
         res_comp = self.client.post(f"/app/supervisor/tasks/{task_id}/review/", {
             "verdict": "ACCEPTED",
             "notes": "Bản thiết kế đạt yêu cầu"
@@ -581,6 +596,31 @@ class FlowchartEndToEndTests(APITestCase):
         self.assertEqual(slot.council, council)
         self.assertEqual(slot.order_number, 1)
 
+        # 4. Sinh viên phải nhìn thấy đúng slot chi tiết ở tab GĐ6.
+        self.client.force_authenticate(user=u_sv)
+        student_project = self.client.get("/app/student/graduation-project/")
+        self.assertEqual(student_project.status_code, status.HTTP_200_OK)
+        schedule = student_project.data["project"]["defense_schedule"]
+        self.assertIsNotNone(schedule)
+        self.assertEqual(schedule["slot_id"], slot.id)
+        self.assertEqual(schedule["order_number"], 1)
+        self.assertEqual(schedule["date"], "2026-06-25")
+        self.assertEqual(schedule["start_time"], "08:00")
+        self.assertEqual(schedule["end_time"], "08:40")
+        self.assertEqual(schedule["room"], "502-A9")
+        self.assertEqual(schedule["council_name"], "Hội đồng Bảo vệ CNTT 01")
+        self.assertEqual(len(schedule["members"]), 5)
+
+        # 5. Trang Lịch Phản biện của đúng GVPB nhận cùng slot chi tiết.
+        self.client.force_authenticate(user=council_users[3])
+        reviewer_schedule = self.client.get(f"/app/reviewer/assigned-projects/?batch_id={batch.id}")
+        self.assertEqual(reviewer_schedule.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(reviewer_schedule.data), 1)
+        reviewer_slot = reviewer_schedule.data[0]["defense_schedule"]
+        self.assertEqual(reviewer_slot["slot_id"], slot.id)
+        self.assertEqual(reviewer_slot["start_time"], "08:00")
+        self.assertEqual(reviewer_slot["room"], "502-A9")
+
     # ==========================================================================
     # BƯỚC 13: Bảo vệ, Nhập điểm HĐ, HT tổng hợp điểm, Xuất biên bản PDF & In bảng điểm theo lớp
     # ==========================================================================
@@ -628,7 +668,7 @@ class FlowchartEndToEndTests(APITestCase):
         summary.calculate_and_save(policy=policy)
         self.assertAlmostEqual(summary.final_score_10, 8.9)
         self.assertEqual(summary.final_letter_grade, "A")
-        self.assertEqual(summary.final_score_4, 4.0)
+        self.assertEqual(summary.final_score_4, 3.8)
         self.assertTrue(summary.is_passed)
 
         # 3. Chốt điểm Hội đồng

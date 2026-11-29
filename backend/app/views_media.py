@@ -371,7 +371,9 @@ class SecureMediaDownloadView(APIView):
         )
         response["Cache-Control"] = "private, no-cache, no-store, must-revalidate"
         response["Pragma"] = "no-cache"
-        response["Access-Control-Allow-Origin"] = "*"
+        # Do not set Access-Control-Allow-Origin to "*" here. Downloads are made
+        # with credentials from the Vercel frontend, so django-cors-headers must
+        # echo the approved request origin instead.
         response["Access-Control-Expose-Headers"] = "Content-Disposition, Content-Length"
         return response
 

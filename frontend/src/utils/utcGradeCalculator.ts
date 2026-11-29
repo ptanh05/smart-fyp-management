@@ -16,81 +16,29 @@ export interface UTCGradeResult {
  * Calculate UTC Letter Grade, 4.0 GPA, and Classification from a 10-point score
  */
 export function convertScoreToUTCGrade(score10: number): UTCGradeResult {
-  const score = Math.max(0, Math.min(10, Math.round(score10 * 10) / 10));
+  const score = Math.max(0, Math.min(10, Math.round(score10 * 100) / 100));
+  const bands = [
+    { min: 9.5, gpa4: 4.0, letterGrade: 'A+', classification: 'Giỏi', color: '#15803d' },
+    { min: 8.5, gpa4: 3.8, letterGrade: 'A', classification: 'Giỏi', color: '#16a34a' },
+    { min: 8.0, gpa4: 3.5, letterGrade: 'B+', classification: 'Khá', color: '#2563eb' },
+    { min: 7.0, gpa4: 3.0, letterGrade: 'B', classification: 'Khá', color: '#0284c7' },
+    { min: 6.0, gpa4: 2.5, letterGrade: 'C+', classification: 'Trung Bình', color: '#d97706' },
+    { min: 5.5, gpa4: 2.0, letterGrade: 'C', classification: 'Trung Bình', color: '#ca8a04' },
+    { min: 4.5, gpa4: 1.5, letterGrade: 'D+', classification: 'Trung Bình Yếu', color: '#ea580c' },
+    { min: 4.0, gpa4: 1.0, letterGrade: 'D', classification: 'Trung Bình Yếu', color: '#d97706' },
+    { min: 2.0, gpa4: 0.5, letterGrade: 'F+', classification: 'Kém', color: '#dc2626' },
+    { min: 0.0, gpa4: 0.0, letterGrade: 'F', classification: 'Kém', color: '#991b1b' },
+  ] as const;
+  const band = bands.find((item) => score >= item.min) ?? bands[bands.length - 1];
 
-  if (score >= 8.5) {
-    return {
-      score10: score,
-      gpa4: 4.0,
-      letterGrade: 'A',
-      classification: 'Xuất Sắc / Giỏi',
-      isPass: true,
-      color: '#16a34a', // green
-    };
-  } else if (score >= 7.8) {
-    return {
-      score10: score,
-      gpa4: 3.5,
-      letterGrade: 'B+',
-      classification: 'Khá Giỏi',
-      isPass: true,
-      color: '#2563eb', // blue
-    };
-  } else if (score >= 7.0) {
-    return {
-      score10: score,
-      gpa4: 3.0,
-      letterGrade: 'B',
-      classification: 'Khá',
-      isPass: true,
-      color: '#0284c7', // light blue
-    };
-  } else if (score >= 6.3) {
-    return {
-      score10: score,
-      gpa4: 2.5,
-      letterGrade: 'C+',
-      classification: 'Trung Bình Khá',
-      isPass: true,
-      color: '#d97706', // amber
-    };
-  } else if (score >= 5.5) {
-    return {
-      score10: score,
-      gpa4: 2.0,
-      letterGrade: 'C',
-      classification: 'Trung Bình',
-      isPass: true,
-      color: '#ca8a04', // yellow-amber
-    };
-  } else if (score >= 4.8) {
-    return {
-      score10: score,
-      gpa4: 1.5,
-      letterGrade: 'D+',
-      classification: 'Trung Bình Yếu',
-      isPass: true,
-      color: '#ea580c', // orange
-    };
-  } else if (score >= 4.0) {
-    return {
-      score10: score,
-      gpa4: 1.0,
-      letterGrade: 'D',
-      classification: 'Yếu',
-      isPass: true,
-      color: '#d97706', // warning amber
-    };
-  } else {
-    return {
-      score10: score,
-      gpa4: 0.0,
-      letterGrade: 'F',
-      classification: 'Kém (Không Đạt)',
-      isPass: false,
-      color: '#dc2626', // red
-    };
-  }
+  return {
+    score10: score,
+    gpa4: band.gpa4,
+    letterGrade: band.letterGrade,
+    classification: band.classification,
+    isPass: score >= 4.0,
+    color: band.color,
+  };
 }
 
 /**

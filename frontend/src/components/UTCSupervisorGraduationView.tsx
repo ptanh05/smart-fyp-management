@@ -20,7 +20,7 @@ import './UTCSupervisorGraduationView.css';
 
 import { API_BASE_URL as API_BASE } from '../services/api';
 
-export type SupervisorGradTab = 'students' | 'survey' | 'outlines' | 'weekly' | 'supervision' | 'eval' | 'council_defense' | 'reviewer' | 'deferrals';
+export type SupervisorGradTab = 'students' | 'survey' | 'outlines' | 'weekly' | 'supervision' | 'eval' | 'council_defense' | 'reviewer_schedule' | 'reviewer' | 'deferrals';
 
 const SUPERVISOR_TAB_STAGES: Partial<Record<SupervisorGradTab, number>> = {
   students: 1,
@@ -1020,6 +1020,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
           <div className="utc-supervisor-tabs">
             {[
               { key: 'council_defense' as SupervisorGradTab, title: 'Hội đồng Bảo vệ & Chấm thi', count: myBatchCouncils.length, icon: '🏛️' },
+              { key: 'reviewer_schedule' as SupervisorGradTab, title: 'Lịch Phản biện', count: reviewerProjects.filter((p) => p.defense_schedule).length, icon: '🗓️' },
               { key: 'reviewer' as SupervisorGradTab, title: 'Đồ án Phản biện', count: reviewerProjects.length, icon: '🔍' },
               { key: 'deferrals' as SupervisorGradTab, title: 'Đơn Bảo lưu', count: deferralRequests.length, icon: '📋' },
             ].map((tab) => {
@@ -1781,6 +1782,96 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
         </div>
       )}
 
+      {/* Trang lịch phản biện riêng của giảng viên */}
+      {activeTab === 'reviewer_schedule' && (
+        <div className="utc-supervisor-card space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+            <div>
+              <h3 className="font-bold text-base text-slate-900">🗓️ Lịch Phản biện Đồ án Tốt nghiệp</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                Lịch chi tiết các đồ án Thầy/Cô được phân công làm Giảng viên phản biện.
+              </p>
+            </div>
+            <div className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-800">
+              {reviewerProjects.filter((p) => p.defense_schedule).length} lịch đã xếp
+            </div>
+          </div>
+
+          {reviewerProjects.length === 0 ? (
+            <div className="utc-supervisor-empty-box">
+              <h4>Chưa có lịch phản biện</h4>
+              <p className="text-sm">Thầy/Cô chưa được phân công phản biện đồ án nào trong đợt đã chọn.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {[...reviewerProjects]
+                .sort((a, b) => {
+                  const aKey = `${a.defense_schedule?.date || '9999-99-99'} ${a.defense_schedule?.start_time || '99:99'}`;
+                  const bKey = `${b.defense_schedule?.date || '9999-99-99'} ${b.defense_schedule?.start_time || '99:99'}`;
+                  return aKey.localeCompare(bKey);
+                })
+                .map((project) => {
+                  const schedule = project.defense_schedule;
+                  return (
+                    <article key={project.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                      <div className={`grid gap-3 p-4 ${schedule ? 'md:grid-cols-[170px_1fr_auto]' : 'md:grid-cols-[1fr_auto]'}`}>
+                        {schedule && (
+                          <div className="rounded-xl border border-blue-200 bg-blue-50 p-3">
+                            <p className="text-xs font-bold uppercase text-blue-700">
+                              {schedule.date ? formatDateVN(schedule.date) : 'Chưa có ngày'}
+                            </p>
+                            <p className="mt-1 text-lg font-extrabold text-slate-900">
+                              {schedule.start_time || '—'}{schedule.end_time ? ` – ${schedule.end_time}` : ''}
+                            </p>
+                            <p className="mt-1 text-xs font-semibold text-slate-600">📍 {schedule.room || 'Chưa có phòng'}</p>
+                          </div>
+                        )}
+
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold text-[#2D469E]">
+                              {project.student_reg_no}
+                            </span>
+                            <strong className="text-sm text-slate-900">{project.student_name}</strong>
+                            {schedule?.order_number && <span className="text-xs text-slate-500">Thứ tự #{schedule.order_number}</span>}
+                          </div>
+                          <p className="text-sm font-semibold text-slate-800">{project.topic_title_vi}</p>
+                          <p className="text-xs text-slate-500">GVHD: {project.supervisor?.full_name || 'Đang cập nhật'}</p>
+                          <p className="text-xs text-slate-500">
+                            Hội đồng: {schedule?.council_name || project.council_name || 'Khoa chưa xếp lịch chi tiết'}
+                          </p>
+                          {!schedule && (
+                            <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800">
+                              ⏳ Chờ Khoa xếp ngày, giờ và phòng phản biện
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-col items-end justify-center gap-2">
+                          <span className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                            project.reviewer_score !== null
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                              : 'border-amber-300 bg-amber-50 text-amber-800'
+                          }`}>
+                            {project.reviewer_score !== null ? `✓ Đã chấm ${project.reviewer_score}/10` : 'Chưa chấm phản biện'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectTab('reviewer')}
+                            className="rounded-lg bg-[#2D469E] px-3 py-2 text-xs font-bold text-white hover:bg-[#1D327B]"
+                          >
+                            Mở trang chấm phản biện
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Tab 5: Reviewer Evaluation */}
       {activeTab === 'reviewer' && (
         <div className="utc-supervisor-card space-y-4">
@@ -2388,7 +2479,9 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                   <div className="space-y-2.5">
                     {supervisionTasks.map((t) => {
                       const isReviewed = Boolean(t.reviewed_at) || ['ACCEPTED', 'REVISION_REQUIRED'].includes(t.review_verdict);
-                      const canReview = Boolean(t.deliverable_file || t.deliverable_url) && Boolean(t.student_notes?.trim?.());
+                      const canReview = t.review_verdict === 'PENDING' &&
+                        Boolean(t.deliverable_file || t.deliverable_url) &&
+                        Boolean(t.student_notes?.trim?.());
                       return (
                       <div
                         key={t.id}
@@ -2503,7 +2596,11 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                             } disabled:opacity-45 disabled:cursor-not-allowed`}
                             title={
                               !canReview
-                                ? 'Sinh viên phải nộp sản phẩm và ghi chú trước khi GVHD đánh giá'
+                                ? t.review_verdict === 'REVISION_REQUIRED'
+                                  ? 'Đang chờ sinh viên nộp bản đã sửa'
+                                  : t.review_verdict === 'ACCEPTED'
+                                  ? 'Nhiệm vụ đã được đánh giá Đạt'
+                                  : 'Sinh viên phải nộp sản phẩm và ghi chú trước khi GVHD đánh giá'
                                 : isReviewed
                                 ? 'Nhiệm vụ đã được đánh giá - bấm để xem hoặc cập nhật'
                                 : 'Đánh giá sản phẩm nhiệm vụ của SV'

@@ -146,17 +146,24 @@ export function SubmissionVersionsPanel({
             </div>
             <div className="utc-field-group">
               <label className="utc-field-label">Chọn tệp đính kèm (Tối đa 25MB)</label>
-              <input
-                type="file"
-                accept={ACCEPT}
-                onChange={(e) => setFile(e.target.files?.[0] || null)}
-                className="utc-version-file-input"
-              />
+              <div className="utc-version-file-picker">
+                <input
+                  id={`submission-file-${projectId}`}
+                  type="file"
+                  accept={ACCEPT}
+                  onChange={(e) => setFile(e.target.files?.[0] || null)}
+                  className="utc-version-file-native"
+                />
+                <label htmlFor={`submission-file-${projectId}`} className="utc-version-file-button">📎 Chọn tệp</label>
+                <span className={`utc-version-file-name ${file ? 'has-file' : ''}`} title={file?.name || 'Chưa chọn tệp'}>
+                  {file?.name || 'Chưa chọn tệp'}
+                </span>
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2 items-center mt-1">
-            <div className="utc-field-group flex-1 min-w-[200px]">
+          <div className="utc-version-form-actions">
+            <div className="utc-field-group">
               <label className="utc-field-label">Ghi chú thay đổi (tuỳ chọn)</label>
               <input
                 value={note}
@@ -165,7 +172,7 @@ export function SubmissionVersionsPanel({
                 className="utc-version-text-input"
               />
             </div>
-            <div className="self-end">
+            <div className="utc-version-submit-wrap">
               <button
                 type="submit"
                 disabled={!file || busy}
@@ -189,7 +196,7 @@ export function SubmissionVersionsPanel({
             return (
               <div key={v.id} className="utc-version-item">
                 <div className="utc-version-item-header">
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="utc-version-meta">
                     <span className="utc-version-badge">v{v.version_no}</span>
                     <span className="utc-version-kind">{KIND_LABELS[v.kind]}</span>
                     {v.file_url ? (

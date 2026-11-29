@@ -160,7 +160,7 @@ class UTCGraduationSystemTests(APITestCase):
         summary.calculate_and_save(policy=self.policy)
 
         self.assertEqual(summary.final_score_10, 8.9)
-        self.assertEqual(summary.final_score_4, 4.0)
+        self.assertEqual(summary.final_score_4, 3.8)
         self.assertEqual(summary.final_letter_grade, "A")
         self.assertEqual(summary.classification, "Giỏi")
         self.assertTrue(summary.is_passed)
@@ -466,20 +466,24 @@ class UTCGraduationSystemTests(APITestCase):
         self.assertEqual(res_sv_tasks.data["stats"]["completed"], 0)
         self.assertEqual(res_sv_tasks.data["stats"]["completion_rate"], 0.0)
 
-        # 5. Sinh viên đánh dấu hoàn thành nhiệm vụ 1 (Mark Task as Completed)
-        # Pre-populate deliverable data so the mark-complete endpoint can proceed
-        from app.models import SupervisionTask as _ST
-        _t1 = _ST.objects.get(id=task1_id)
-        _t1.deliverable_url = "https://github.com/utc/smart-fyp/commit/council-db"
-        _t1.save(update_fields=["deliverable_url"])
-        res_complete = self.client.patch(f"/app/student/tasks/{task1_id}/complete/", {
-            "is_completed": True,
-            "student_notes": "Đã tạo migration và push lên nhánh feature/council-db"
-        })
-        self.assertEqual(res_complete.status_code, status.HTTP_200_OK)
-        self.assertTrue(res_complete.data["task"]["is_completed"])
-        self.assertEqual(res_complete.data["task"]["status"], "COMPLETED")
-        self.assertIsNotNone(res_complete.data["task"]["completed_at"])
+        # 5. SV nộp sản phẩm; chỉ GVHD đánh giá Đạt mới hoàn thành nhiệm vụ.
+        res_submit = self.client.post(f"/app/student/tasks/{task1_id}/submit-deliverable/", {
+            "deliverable_url": "https://github.com/utc/smart-fyp/commit/council-db",
+            "student_notes": "Đã tạo migration và push lên nhánh feature/council-db",
+        }, format="json")
+        self.assertEqual(res_submit.status_code, status.HTTP_200_OK)
+        self.assertFalse(res_submit.data["task"]["is_completed"])
+
+        self.client.force_authenticate(user=self.sup1_user)
+        res_accept = self.client.post(f"/app/supervisor/tasks/{task1_id}/review/", {
+            "verdict": "ACCEPTED",
+            "supervisor_notes": "Đạt yêu cầu",
+        }, format="json")
+        self.assertEqual(res_accept.status_code, status.HTTP_200_OK)
+        self.assertTrue(res_accept.data["task"]["is_completed"])
+
+        self.client.force_authenticate(user=self.student_user)
+        res_complete = self.client.get("/app/student/tasks/")
         self.assertEqual(res_complete.data["stats"]["completed"], 1)
         self.assertEqual(res_complete.data["stats"]["completion_rate"], 50.0)
 
@@ -901,7 +905,8 @@ class UTCGraduationSystemTests(APITestCase):
         self.assertEqual(res_submit.status_code, status.HTTP_200_OK)
         task.refresh_from_db()
         self.assertEqual(task.review_verdict, 'PENDING')
-        self.assertEqual(task.status, 'COMPLETED')
+        self.assertEqual(task.status, 'IN_PROGRESS')
+        self.assertFalse(task.is_completed)
         self.assertEqual(task.deliverable_url, "https://github.com/utc/jwt-auth/pull/1")
 
         # 2. GV đánh giá: Yêu cầu sửa lại (REVISION_REQUIRED)
@@ -914,8 +919,29 @@ class UTCGraduationSystemTests(APITestCase):
         task.refresh_from_db()
         self.assertEqual(task.review_verdict, 'REVISION_REQUIRED')
         self.assertFalse(task.is_completed)
+        self.assertEqual(task.supervisor_review_notes, "Cần bổ sung kiểm tra hết hạn của Refresh Token")
 
-        # 3. GV đánh giá: Đạt yêu cầu (ACCEPTED)
+        # 3. GV không thể đánh giá lại bản cũ khi SV chưa nộp bản sửa.
+        res_review_acc = self.client.post(f"/app/supervisor/tasks/{task.id}/review/", {
+            "verdict": "ACCEPTED",
+            "supervisor_notes": "Đã sửa hoàn thiện, code sạch"
+        }, format="json")
+        self.assertEqual(res_review_acc.status_code, status.HTTP_409_CONFLICT)
+
+        # 4. SV nộp lại; trạng thái quay về PENDING và nhận xét cũ vẫn nằm trong lịch sử.
+        self.client.force_authenticate(user=self.student_user)
+        res_resubmit = self.client.post(f"/app/student/tasks/{task.id}/submit-deliverable/", {
+            "deliverable_url": "https://github.com/utc/jwt-auth/pull/2",
+            "student_notes": "Đã bổ sung kiểm tra hạn Refresh Token"
+        }, format="json")
+        self.assertEqual(res_resubmit.status_code, status.HTTP_200_OK)
+        task.refresh_from_db()
+        self.assertEqual(task.review_verdict, 'PENDING')
+        self.assertFalse(task.is_completed)
+        self.assertIsNone(task.reviewed_at)
+
+        # 5. GV đánh giá bản sửa: Đạt yêu cầu (ACCEPTED)
+        self.client.force_authenticate(user=self.sup1_user)
         res_review_acc = self.client.post(f"/app/supervisor/tasks/{task.id}/review/", {
             "verdict": "ACCEPTED",
             "supervisor_notes": "Đã sửa hoàn thiện, code sạch"

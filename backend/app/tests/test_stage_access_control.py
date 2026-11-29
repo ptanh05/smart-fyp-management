@@ -199,8 +199,8 @@ class StageAccessControlTests(TestCase):
             format="json",
         )
         self.assertEqual(first_submit.status_code, status.HTTP_200_OK)
-        self.assertTrue(first_submit.data["task"]["is_completed"])
-        self.assertEqual(first_submit.data["task"]["status"], "COMPLETED")
+        self.assertFalse(first_submit.data["task"]["is_completed"])
+        self.assertEqual(first_submit.data["task"]["status"], "IN_PROGRESS")
 
         self.client.force_authenticate(user=self.supervisor_user)
         review = self.client.post(
@@ -219,7 +219,21 @@ class StageAccessControlTests(TestCase):
             format="json",
         )
         self.assertEqual(second_submit.status_code, status.HTTP_200_OK)
-        self.assertTrue(second_submit.data["task"]["is_completed"])
+        self.assertFalse(second_submit.data["task"]["is_completed"])
+        self.assertEqual(second_submit.data["task"]["review_verdict"], "PENDING")
+
+        # A different task has its own independent history and must not leak here.
+        other_task = SupervisionTask.objects.create(
+            project=self.project,
+            assigned_by=self.supervisor,
+            title="Nhiệm vụ độc lập",
+        )
+        other_submit = self.client.post(
+            f"/api/student/tasks/{other_task.id}/submit-deliverable/",
+            {"deliverable_url": "https://example.com/other", "student_notes": "Bản nộp nhiệm vụ khác"},
+            format="json",
+        )
+        self.assertEqual(other_submit.status_code, status.HTTP_200_OK)
 
         tasks_response = self.client.get("/api/student/tasks/")
         self.assertEqual(tasks_response.status_code, status.HTTP_200_OK)
@@ -228,6 +242,8 @@ class StageAccessControlTests(TestCase):
             [entry["event"] for entry in saved_task["submission_history"]],
             ["SUBMITTED", "REVISION_REQUIRED", "RESUBMITTED"],
         )
+        saved_other_task = next(item for item in tasks_response.data["tasks"] if item["id"] == other_task.id)
+        self.assertEqual([entry["event"] for entry in saved_other_task["submission_history"]], ["SUBMITTED"])
 
     def test_supervisor_can_complete_stage_5_only_after_all_tasks_are_accepted(self):
         self.batch.current_stage = "PHASE_5_IN_PROGRESS"
@@ -282,7 +298,7 @@ class StageAccessControlTests(TestCase):
             {"is_completed": True},
             format="json",
         )
-        self.assertEqual(student_complete.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(student_complete.status_code, status.HTTP_409_CONFLICT)
 
         self.client.force_authenticate(user=self.supervisor_user)
         supervisor_review = self.client.post(

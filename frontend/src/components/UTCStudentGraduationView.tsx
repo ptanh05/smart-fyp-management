@@ -19,7 +19,7 @@ import { isValidEmail, validatePhoneNumber, cleanPhoneNumber } from '../utils/va
 import './UTCStudentGraduationView.css';
 
 import { API_BASE_URL as API_BASE } from '../services/api';
-import { CalendarSyncButtons, SubmissionVersionsPanel, TopicSimilarityHint } from './FeatureExtensions';
+import { SubmissionVersionsPanel, TopicSimilarityHint } from './FeatureExtensions';
 import DocumentViewerModal from './DocumentViewerModal';
 
 
@@ -239,8 +239,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
   const [selectedTaskForNotes, setSelectedTaskForNotes] = useState<any | null>(null);
   const [studentNotesInput, setStudentNotesInput] = useState('');
   const [savingTaskNote, setSavingTaskNote] = useState(false);
-  const [taskToComplete, setTaskToComplete] = useState<any | null>(null);
-  const [confirmingTaskComplete, setConfirmingTaskComplete] = useState(false);
 
   // Phase 5: Task Deliverable Submission Modal State
   const [selectedTaskForDeliverable, setSelectedTaskForDeliverable] = useState<any | null>(null);
@@ -327,61 +325,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
   useEffect(() => {
     fetchData();
   }, []);
-
-  const handleRequestTaskCompletion = (task: any) => {
-    const hasDeliverable = Boolean(task.deliverable_file || task.deliverable_url);
-    const hasNotes = Boolean(task.student_notes?.trim?.());
-    if (!hasDeliverable || !hasNotes) {
-      notify.warning(
-        !hasDeliverable && !hasNotes
-          ? 'Bạn phải nộp sản phẩm và nhập ghi chú kết quả trước khi xác nhận hoàn thành nhiệm vụ.'
-          : !hasDeliverable
-          ? 'Bạn phải nộp file hoặc link sản phẩm trước khi xác nhận hoàn thành nhiệm vụ.'
-          : 'Bạn phải nhập ghi chú kết quả trước khi xác nhận hoàn thành nhiệm vụ.'
-      );
-      setSelectedTaskForDeliverable(task);
-      setDeliverableFile(null);
-      setDeliverableUrl(task.deliverable_url || '');
-      setDeliverableNotes(task.student_notes || '');
-      return;
-    }
-    setTaskToComplete(task);
-  };
-
-  const handleToggleTaskComplete = async (task: any) => {
-    try {
-      const nextCompleted = !task.is_completed;
-      if (tasksData) {
-        const updatedTasks = tasksData.tasks.map((t: any) =>
-          t.id === task.id ? { ...t, is_completed: nextCompleted, status: nextCompleted ? 'COMPLETED' : 'IN_PROGRESS' } : t
-        );
-        const completedCount = updatedTasks.filter((t: any) => t.is_completed).length;
-        setTasksData({
-          ...tasksData,
-          stats: {
-            ...tasksData.stats,
-            completed: completedCount,
-            completion_rate: tasksData.stats.total > 0 ? Math.round((completedCount / tasksData.stats.total) * 1000) / 10 : 0,
-          },
-          tasks: updatedTasks,
-        });
-      }
-
-      await apiClient.patch(
-        `${API_BASE}/student/tasks/${task.id}/complete/`,
-        { is_completed: nextCompleted },
-        { headers: getHeaders() }
-      );
-      const refreshTasks = await apiClient.get(`${API_BASE}/student/tasks/`, { headers: getHeaders() }).catch(() => null);
-      if (refreshTasks?.data) setTasksData(refreshTasks.data);
-      return true;
-    } catch (err: any) {
-      notifyError('Lỗi cập nhật nhiệm vụ', err);
-      const refreshTasks = await apiClient.get(`${API_BASE}/student/tasks/`, { headers: getHeaders() }).catch(() => null);
-      if (refreshTasks?.data) setTasksData(refreshTasks.data);
-      return false;
-    }
-  };
 
   const handleOpenNotesModal = (task: any) => {
     setSelectedTaskForNotes(task);
@@ -1885,30 +1828,45 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
 
                 return filtered.map((task) => {
                   const todayStr = getTodayDateStr();
-                  const isOverdue = task.due_date && !task.is_completed && task.due_date < todayStr;
+                  const isAccepted = task.review_verdict === 'ACCEPTED';
+                  const isOverdue = task.due_date && !isAccepted && task.due_date < todayStr;
                   return (
                     <div
                       key={task.id}
-                      className={`utc-task-card ${task.is_completed ? 'completed' : ''}`}
+                      className={`utc-task-card ${isAccepted ? 'completed' : ''}`}
                     >
                       <div className="flex items-start gap-3.5 flex-1">
-                        {/* Interactive Checkbox */}
+                        {/* Task state is controlled by the submission/review workflow. */}
                         <div className="pt-0.5">
-                          <input
-                            type="checkbox"
-                            checked={task.is_completed}
-                            onChange={() => handleRequestTaskCompletion(task)}
-                            disabled={task.is_completed}
-                            className="w-5 h-5 rounded border-slate-300 text-[#2D469E] focus:ring-[#2D469E]/20 bg-white cursor-pointer accent-[#2D469E] disabled:cursor-default"
-                            title={task.is_completed ? 'Nhiệm vụ đã hoàn thành' : 'Đánh dấu hoàn thành nhiệm vụ'}
-                          />
+                          <span
+                            className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-xs ${
+                              task.review_verdict === 'ACCEPTED'
+                                ? 'bg-emerald-500 text-white'
+                                : task.review_verdict === 'REVISION_REQUIRED'
+                                ? 'bg-rose-100 text-rose-700'
+                                : task.submitted_at
+                                ? 'bg-amber-100 text-amber-700'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                            title={
+                              task.review_verdict === 'ACCEPTED'
+                                ? 'GVHD đã đánh giá Đạt'
+                                : task.review_verdict === 'REVISION_REQUIRED'
+                                ? 'GVHD yêu cầu sửa và nộp lại'
+                                : task.submitted_at
+                                ? 'Đã nộp, đang chờ GVHD đánh giá'
+                                : 'Chưa nộp sản phẩm'
+                            }
+                          >
+                            {task.review_verdict === 'ACCEPTED' ? '✓' : task.review_verdict === 'REVISION_REQUIRED' ? '!' : '•'}
+                          </span>
                         </div>
 
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
                               className={`text-sm font-bold transition ${
-                                task.is_completed ? 'line-through text-slate-400 font-normal' : 'text-slate-900'
+                                isAccepted ? 'line-through text-slate-400 font-normal' : 'text-slate-900'
                               }`}
                             >
                               {task.title}
@@ -1930,7 +1888,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                             </span>
 
                             {/* Status Badge */}
-                            {task.is_completed ? (
+                            {isAccepted ? (
                               <span className="text-[10px] font-bold px-2.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300">
                                 ✅ Hoàn thành
                               </span>
@@ -1968,7 +1926,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                                 ⏰ Hạn chót: <b>{formatDateVN(task.due_date)}</b> {isOverdue && '(Quá hạn)'}
                               </span>
                             )}
-                            {task.completed_at && (
+                            {isAccepted && task.completed_at && (
                               <span className="text-emerald-700 font-semibold">
                                 Hoàn tất lúc: {new Date(task.completed_at).toLocaleDateString('vi-VN')}
                               </span>
@@ -2020,12 +1978,20 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
 
                       {/* Action buttons */}
                       <div className="flex flex-wrap items-center gap-2 self-end md:self-center">
-                        {task.is_completed ? (
+                        {task.review_verdict === 'ACCEPTED' ? (
                           <div className="utc-task-completed-label">
                             <span>✓</span>
                             <div>
                               <strong>Đã hoàn thành</strong>
                               <small>Sản phẩm đã được nộp</small>
+                            </div>
+                          </div>
+                        ) : task.review_verdict === 'PENDING' && task.submitted_at ? (
+                          <div className="utc-task-completed-label">
+                            <span>⏳</span>
+                            <div>
+                              <strong>Đã nộp</strong>
+                              <small>Đang chờ GVHD đánh giá</small>
                             </div>
                           </div>
                         ) : (
@@ -2034,13 +2000,14 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                               type="button"
                               onClick={() => {
                                 setSelectedTaskForDeliverable(task);
-                                setDeliverableUrl(task.deliverable_url || '');
-                                setDeliverableNotes(task.student_notes || '');
+                                setDeliverableFile(null);
+                                setDeliverableUrl('');
+                                setDeliverableNotes('');
                               }}
                               className="utc-btn utc-btn-deliverable"
                             >
                               <span>📤</span>
-                              <span>{task.deliverable_file || task.deliverable_url ? 'Nộp lại sản phẩm' : 'Nộp sản phẩm'}</span>
+                              <span>{task.review_verdict === 'REVISION_REQUIRED' ? 'Nộp bản đã sửa' : 'Nộp sản phẩm'}</span>
                             </button>
                             <button
                               type="button"
@@ -2060,13 +2027,16 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
             </div>
 
             {(() => {
-              const history = (tasksData?.tasks || [])
-                .flatMap((task: any) =>
-                  (task.submission_history || []).map((entry: any) => ({ ...entry, task }))
-                )
-                .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+              const tasksWithHistory = (tasksData?.tasks || [])
+                .map((task: any) => ({
+                  task,
+                  history: [...(task.submission_history || [])].sort(
+                    (a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+                  ),
+                }))
+                .filter(({ history }: any) => history.length > 0);
 
-              if (history.length === 0) return null;
+              if (tasksWithHistory.length === 0) return null;
 
               const eventLabel: Record<string, string> = {
                 SUBMITTED: 'Đã nộp sản phẩm',
@@ -2082,32 +2052,43 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                       <h4>🕘 Lịch sử nộp & đánh giá nhiệm vụ</h4>
                       <p>Mọi lần nộp, nộp lại và phản hồi của GVHD đều được lưu tại đây.</p>
                     </div>
-                    <span>{history.length} hoạt động</span>
+                    <span>{tasksWithHistory.length} nhiệm vụ có lịch sử</span>
                   </div>
 
                   <div className="utc-task-history-list">
-                    {history.map((entry: any) => (
-                      <div key={`${entry.task.id}-${entry.id}`} className={`utc-task-history-item event-${String(entry.event).toLowerCase()}`}>
-                        <div className="utc-task-history-dot" />
-                        <div className="utc-task-history-content">
-                          <div className="utc-task-history-title-row">
-                            <strong>{eventLabel[entry.event] || entry.description}</strong>
-                            <time>{entry.created_at ? new Date(entry.created_at).toLocaleString('vi-VN') : ''}</time>
-                          </div>
-                          <div className="utc-task-history-task">Nhiệm vụ: <b>{entry.task.title}</b></div>
-                          <div className="utc-task-history-meta">
-                            Người thực hiện: <b>{entry.actor || 'Hệ thống'}</b>
-                            {entry.is_late && <span className="utc-history-late">Nộp muộn</span>}
-                          </div>
-                          {entry.notes && <p className="utc-task-history-notes">“{entry.notes}”</p>}
-                          {(entry.file_url || entry.deliverable_url) && (
-                            <div className="utc-task-history-links">
-                              {entry.file_url && <a href={safeExternalUrl(entry.file_url)} target="_blank" rel="noreferrer">📎 Xem file đã nộp</a>}
-                              {entry.deliverable_url && <a href={safeExternalUrl(entry.deliverable_url)} target="_blank" rel="noreferrer">🔗 Mở link sản phẩm</a>}
-                            </div>
-                          )}
+                    {tasksWithHistory.map(({ task, history }: any) => (
+                      <section key={task.id} className="rounded-xl border border-slate-200 bg-white p-3">
+                        <div className="mb-2 flex items-center justify-between gap-3 border-b border-slate-100 pb-2">
+                          <strong className="text-sm text-slate-800">Nhiệm vụ: {task.title}</strong>
+                          <span className="text-xs text-slate-500">{history.length} hoạt động</span>
                         </div>
-                      </div>
+                        {history.map((entry: any) => (
+                          <div key={`${task.id}-${entry.id}`} className={`utc-task-history-item event-${String(entry.event).toLowerCase()}`}>
+                            <div className="utc-task-history-dot" />
+                            <div className="utc-task-history-content">
+                              <div className="utc-task-history-title-row">
+                                <strong>{eventLabel[entry.event] || entry.description}</strong>
+                                <time>{entry.created_at ? new Date(entry.created_at).toLocaleString('vi-VN') : ''}</time>
+                              </div>
+                              <div className="utc-task-history-meta">
+                                Người thực hiện: <b>{entry.actor || 'Hệ thống'}</b>
+                                {entry.is_late && <span className="utc-history-late">Nộp muộn</span>}
+                              </div>
+                              {entry.notes && <p className="utc-task-history-notes">“{entry.notes}”</p>}
+                              {(entry.file_url || entry.deliverable_url) && (
+                                <div className="utc-task-history-links">
+                                  {entry.file_url && (
+                                    <button type="button" onClick={() => apiService.downloadFile(entry.file_url)}>
+                                      📎 Tải file của lần nộp này
+                                    </button>
+                                  )}
+                                  {entry.deliverable_url && <a href={safeExternalUrl(entry.deliverable_url)} target="_blank" rel="noreferrer">🔗 Mở link của lần nộp này</a>}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </section>
                     ))}
                   </div>
                 </div>
@@ -2242,7 +2223,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
           {projectData?.id && (
             <div className="grid gap-6 lg:grid-cols-2">
               <SubmissionVersionsPanel projectId={projectData.id} canUpload />
-              <CalendarSyncButtons />
             </div>
           )}
         </div>
@@ -2260,6 +2240,84 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
               Tính toán tự động theo Quy chế tín chỉ UTC (30% GVHD + 20% GVPB + 50% Hội đồng)
             </p>
           </div>
+
+          {/* Lịch bảo vệ phải hiển thị ngay khi Khoa xếp slot, không phụ thuộc điểm. */}
+          {projectData?.defense_schedule ? (
+            <section className="rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50 to-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-blue-100 pb-3">
+                <div>
+                  <span className="text-[11px] font-extrabold uppercase tracking-wide text-blue-700">Lịch bảo vệ chính thức</span>
+                  <h4 className="mt-1 text-base font-extrabold text-slate-900">
+                    🏛️ {projectData.defense_schedule.council_name || 'Hội đồng bảo vệ'}
+                  </h4>
+                </div>
+                {projectData.defense_schedule.order_number && (
+                  <span className="rounded-full border border-blue-200 bg-white px-3 py-1 text-xs font-bold text-blue-800">
+                    Thứ tự #{projectData.defense_schedule.order_number}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid gap-3 py-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Ngày bảo vệ</span>
+                  <p className="mt-1 font-extrabold text-slate-900">
+                    📅 {projectData.defense_schedule.date ? formatDateVN(projectData.defense_schedule.date) : 'Đang cập nhật'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Giờ bảo vệ</span>
+                  <p className="mt-1 font-extrabold text-slate-900">
+                    ⏰ {projectData.defense_schedule.start_time || '—'}
+                    {projectData.defense_schedule.end_time ? ` – ${projectData.defense_schedule.end_time}` : ''}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Phòng</span>
+                  <p className="mt-1 font-extrabold text-slate-900">📍 {projectData.defense_schedule.room || 'Đang cập nhật'}</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3">
+                  <span className="text-[11px] font-bold uppercase text-slate-500">Ca bảo vệ</span>
+                  <p className="mt-1 font-extrabold text-slate-900">🕘 {projectData.defense_schedule.session || 'Đang cập nhật'}</p>
+                </div>
+              </div>
+
+              <div className="grid gap-3 md:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
+                  <span className="text-xs font-bold uppercase text-slate-500">Giảng viên phản biện</span>
+                  <p className="mt-1 font-bold text-slate-900">
+                    {projectData.reviewer
+                      ? (projectData.reviewer.full_name || projectData.reviewer.name || 'Đang cập nhật')
+                      : 'Đang cập nhật'}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
+                  <span className="text-xs font-bold uppercase text-slate-500">Thành viên hội đồng</span>
+                  <div className="mt-2 space-y-1">
+                    {(projectData.defense_schedule.members || []).length > 0 ? (
+                      projectData.defense_schedule.members.map((member: any) => (
+                        <div key={member.id} className="flex items-start justify-between gap-3 text-xs">
+                          <span className="font-semibold text-slate-800">{member.name}</span>
+                          <span className="text-right text-slate-500">{member.role_display}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-xs text-slate-500">Danh sách thành viên đang được cập nhật.</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <p className="mt-3 text-xs text-slate-600">
+                Sinh viên vui lòng có mặt trước giờ bảo vệ ít nhất 15 phút và chuẩn bị đầy đủ báo cáo, slide cùng sản phẩm demo.
+              </p>
+            </section>
+          ) : (
+            <section className="rounded-xl border border-dashed border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+              <strong>⏳ Chưa có lịch bảo vệ chi tiết.</strong>
+              <p className="mt-1 text-xs">Thông tin ngày, giờ, phòng và hội đồng sẽ xuất hiện tại đây ngay sau khi Khoa xếp lịch.</p>
+            </section>
+          )}
 
           {projectData?.final_grade ? (
             <div className="space-y-6">
@@ -2343,50 +2401,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
       )}
 
       </fieldset>
-
-      {/* Modal: Xác nhận hoàn tất nhiệm vụ */}
-      {taskToComplete && (
-        <div className="utc-modal-overlay" onClick={() => !confirmingTaskComplete && setTaskToComplete(null)}>
-          <div className="utc-modal-card utc-task-complete-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="utc-task-complete-modal-icon" aria-hidden="true">✓</div>
-            <div className="utc-task-complete-modal-content">
-              <span className="utc-task-complete-modal-eyebrow">XÁC NHẬN NHIỆM VỤ</span>
-              <h3>Bạn đã hoàn thành nhiệm vụ này?</h3>
-              <p className="utc-task-complete-modal-task">{taskToComplete.title}</p>
-              <div className="utc-task-complete-modal-note">
-                Sau khi xác nhận, nhiệm vụ sẽ được đánh dấu hoàn thành và chuyển vào bộ lọc <b>Đã hoàn thành</b>.
-              </div>
-            </div>
-            <div className="utc-modal-footer utc-task-complete-modal-actions">
-              <button
-                type="button"
-                className="utc-btn utc-btn-ghost"
-                disabled={confirmingTaskComplete}
-                onClick={() => setTaskToComplete(null)}
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                className="utc-task-confirm-btn"
-                disabled={confirmingTaskComplete}
-                onClick={async () => {
-                  try {
-                    setConfirmingTaskComplete(true);
-                    const completed = await handleToggleTaskComplete(taskToComplete);
-                    if (completed) setTaskToComplete(null);
-                  } finally {
-                    setConfirmingTaskComplete(false);
-                  }
-                }}
-              >
-                <span>✓</span>
-                {confirmingTaskComplete ? <><span className="m-spinner" aria-hidden="true" /> Đang xác nhận...</> : 'Xác nhận hoàn tất'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Modal: Ghi chú & Nộp link kết quả nhiệm vụ của sinh viên */}
       {selectedTaskForNotes && (

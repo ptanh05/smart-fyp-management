@@ -1139,6 +1139,12 @@ class StudentGraduationProjectAPIView(APIView):
             "topic_category",
             "final_grade_summary",
             "batch",
+            "schedule_slot__council",
+        ).prefetch_related(
+            "council__members__user",
+            "council__members__supervisor",
+            "schedule_slot__council__members__user",
+            "schedule_slot__council__members__supervisor",
         ).first()
 
         if not project:
@@ -1362,7 +1368,9 @@ class StudentTasksAPIView(APIView):
 
         tasks = SupervisionTask.objects.filter(project=project).order_by("is_completed", "due_date", "-created_at")
         total = tasks.count()
-        completed = tasks.filter(is_completed=True).count()
+        # A task is complete only after the supervisor accepts the submission.
+        # Merely submitting a deliverable means "waiting for review".
+        completed = tasks.filter(review_verdict="ACCEPTED", is_completed=True).count()
         in_progress = tasks.filter(status="IN_PROGRESS", is_completed=False).count()
         todo = tasks.filter(status="TODO", is_completed=False).count()
         completion_rate = round((completed / total * 100), 1) if total > 0 else 0
@@ -1410,6 +1418,11 @@ class StudentMarkTaskCompletedAPIView(APIView):
             task.student_notes = str(student_notes).strip()
 
         if is_completed:
+            if task.review_verdict != "ACCEPTED":
+                return Response(
+                    {"detail": "Nhiệm vụ chỉ được hoàn thành sau khi GVHD đánh giá Đạt. Hãy nộp sản phẩm và chờ GVHD duyệt."},
+                    status=status.HTTP_409_CONFLICT,
+                )
             if not (task.deliverable_file or task.deliverable_url):
                 return Response(
                     {"detail": "Bạn phải nộp file hoặc link sản phẩm trước khi tích hoàn thành nhiệm vụ."},
@@ -2233,7 +2246,12 @@ class ReviewerAssignedProjectsAPIView(APIView):
                 "batch",
                 "outline_review",
                 "final_grade_summary",
-            ).prefetch_related("submission_versions")
+                "schedule_slot__council",
+            ).prefetch_related(
+                "submission_versions",
+                "schedule_slot__council__members__user",
+                "schedule_slot__council__members__supervisor",
+            )
         )
         serialized = GraduationProjectDetailSerializer(projects, many=True).data
         for p, p_data in zip(projects, serialized):
@@ -4578,6 +4596,11 @@ class StudentTaskDeliverableSubmitAPIView(APIView):
         stage_error = require_exact_batch_stage(task.project, 5)
         if stage_error:
             return stage_error
+        if task.review_verdict == "ACCEPTED":
+            return Response(
+                {"detail": "Nhiệm vụ đã được GVHD đánh giá Đạt nên không thể nộp lại."},
+                status=status.HTTP_409_CONFLICT,
+            )
         deliverable_file = request.FILES.get("deliverable_file")
         deliverable_url = request.data.get("deliverable_url", "").strip()
         student_notes = request.data.get("student_notes", "").strip()
@@ -4672,17 +4695,26 @@ class StudentTaskDeliverableSubmitAPIView(APIView):
                 err_msg = getattr(e, "detail", str(e))
                 return Response({"deliverable_file": [str(err_msg)]}, status=status.HTTP_400_BAD_REQUEST)
 
-        if deliverable_url:
-            task.deliverable_url = deliverable_url
+        # The current deliverable represents exactly this submission. Old values
+        # remain available through AuditLog snapshots and must not leak into a
+        # later submission that uses a different delivery method.
+        if not deliverable_file:
+            task.deliverable_file = None
+        task.deliverable_url = deliverable_url or None
         if student_notes:
             task.student_notes = student_notes
 
-        task.status = "COMPLETED"
+        # Submission is not completion. It stays in progress until GVHD accepts it.
+        task.status = "IN_PROGRESS"
         task.review_verdict = "PENDING"
         now = timezone.now()
         task.submitted_at = now
-        task.is_completed = True
-        task.completed_at = now
+        task.is_completed = False
+        task.completed_at = None
+        # The previous review remains in AuditLog; current-state fields must describe
+        # the newly submitted revision only.
+        task.supervisor_review_notes = ""
+        task.reviewed_at = None
 
         # Validate deadline (TC-031)
         is_late = False
@@ -4715,6 +4747,8 @@ class StudentTaskDeliverableSubmitAPIView(APIView):
             description=f"Sinh viên nộp sản phẩm lần {submission_number} cho nhiệm vụ '{task.title}'",
             new_value=json.dumps({
                 "event": "RESUBMITTED" if submission_number > 1 else "SUBMITTED",
+                "task_id": task.id,
+                "submission_number": submission_number,
                 "actor": student.user.get_full_name() or student.user.username,
                 "notes": task.student_notes or "",
                 "file_url": task.deliverable_file.url if task.deliverable_file else "",
@@ -4769,8 +4803,30 @@ class SupervisorReviewTaskAPIView(APIView):
                 {"detail": "Sinh viên phải nộp sản phẩm và ghi chú kết quả trước khi GVHD có thể đánh giá nhiệm vụ."},
                 status=status.HTTP_409_CONFLICT,
             )
-        verdict = request.data.get("verdict", "ACCEPTED").upper()  # ACCEPTED or REVISION_REQUIRED
-        notes = request.data.get("notes", "").strip()
+        if task.review_verdict != "PENDING":
+            return Response(
+                {
+                    "detail": (
+                        "Đang chờ sinh viên nộp bản đã sửa trước khi đánh giá lại."
+                        if task.review_verdict == "REVISION_REQUIRED"
+                        else "Nhiệm vụ này đã được đánh giá Đạt."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        verdict = str(request.data.get("verdict", "ACCEPTED")).upper()
+        if verdict not in {"ACCEPTED", "REVISION_REQUIRED"}:
+            return Response(
+                {"verdict": ["Trạng thái phải là ACCEPTED hoặc REVISION_REQUIRED."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # Frontend contract uses supervisor_notes; keep notes as a compatibility alias.
+        notes = str(request.data.get("supervisor_notes", request.data.get("notes", ""))).strip()
+        if verdict == "REVISION_REQUIRED" and not notes:
+            return Response(
+                {"supervisor_notes": ["Vui lòng ghi rõ nội dung sinh viên cần chỉnh sửa."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if verdict == "ACCEPTED":
             task.review_verdict = "ACCEPTED"

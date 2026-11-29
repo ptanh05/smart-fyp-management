@@ -569,6 +569,14 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               {/* 3. ĐÁNH GIÁ & BẢO LƯU */}
               <div className="utc-sidebar-section-title">{tr(isEn, 'ĐÁNH GIÁ & BẢO LƯU', 'REVIEW & DEFERRALS')}</div>
               <div
+                className={`utc-nav-item ${activeTab === 'reviewer_schedule' ? 'active' : ''}`}
+                onClick={() => handleNavClick('reviewer_schedule')}
+                title={tr(isEn, 'Lịch phản biện được Khoa phân công', 'Assigned peer-review schedule')}
+              >
+                <span className="utc-nav-icon">🗓️</span>
+                <span className="utc-nav-label">{tr(isEn, 'Lịch Phản Biện', 'Review Schedule')}</span>
+              </div>
+              <div
                 className={`utc-nav-item ${activeTab === 'reviewer' ? 'active' : ''}`}
                 onClick={() => handleNavClick('reviewer')}
                 title={tr(isEn, 'Đồ Án Phản Biện Độc Lập', 'Independent Peer Review Projects')}

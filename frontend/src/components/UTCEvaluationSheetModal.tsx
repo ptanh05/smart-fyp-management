@@ -1,5 +1,5 @@
 import React from 'react';
-import { calculateUTCWeightedScore } from '../utils/utcGradeCalculator';
+import { calculateUTCWeightedScore, convertScoreToUTCGrade } from '../utils/utcGradeCalculator';
 import { useModalGuard } from '../utils/modalHooks';
 import { formatFullName } from '../utils/nameHelper';
 import './UTCEvaluationSheetModal.css';
@@ -51,22 +51,20 @@ const UTCEvaluationSheetModal: React.FC<UTCEvaluationSheetModalProps> = ({
 
   const computed = calculateUTCWeightedScore(supScore ?? 0, revScore ?? 0, comScore ?? 0);
   const allComponentsScored = hasSup && hasRev && hasCom;
-  const hasFinalScore =
-    (groupData.finalScore10 !== null && groupData.finalScore10 !== undefined && Number.isFinite(Number(groupData.finalScore10))) ||
-    allComponentsScored;
+  const hasFinalScore = allComponentsScored;
   const finalScore10 =
-    groupData.finalScore10 !== null && groupData.finalScore10 !== undefined && Number.isFinite(Number(groupData.finalScore10))
+    allComponentsScored && groupData.finalScore10 !== null && groupData.finalScore10 !== undefined && Number.isFinite(Number(groupData.finalScore10))
       ? Number(groupData.finalScore10)
       : computed.score10;
-  const finalGpa4 =
-    groupData.gpa4 !== null && groupData.gpa4 !== undefined && Number.isFinite(Number(groupData.gpa4))
-      ? Number(groupData.gpa4)
-      : computed.gpa4;
-  const finalLetter = groupData.letterGrade || computed.letterGrade;
-  const finalClass = groupData.classification || computed.classification;
-  const finalPass =
-    typeof groupData.isPass === 'boolean' ? groupData.isPass : computed.isPass;
-  const finalBadgeColor = computed.color;
+  const finalConversion = convertScoreToUTCGrade(finalScore10);
+  const finalGpa4 = finalConversion.gpa4;
+  const finalLetter = finalConversion.letterGrade;
+  const finalClass = finalConversion.classification;
+  const finalPass = finalConversion.isPass;
+  const finalBadgeColor = finalConversion.color;
+  const supGrade = supScore !== null ? convertScoreToUTCGrade(supScore) : null;
+  const revGrade = revScore !== null ? convertScoreToUTCGrade(revScore) : null;
+  const comGrade = comScore !== null ? convertScoreToUTCGrade(comScore) : null;
 
   const handlePrint = () => {
     window.print();
@@ -179,22 +177,22 @@ const UTCEvaluationSheetModal: React.FC<UTCEvaluationSheetModalProps> = ({
                 <td style={{ textAlign: 'left' }}>1. Điểm Giảng viên Hướng dẫn</td>
                 <td>30%</td>
                 <td><strong>{supScore !== null ? supScore.toFixed(1) : '—'}</strong></td>
-                <td>-</td>
-                <td>-</td>
+                <td>{supGrade ? supGrade.gpa4.toFixed(1) : '—'}</td>
+                <td>{supGrade ? supGrade.letterGrade : '—'}</td>
               </tr>
               <tr>
                 <td style={{ textAlign: 'left' }}>2. Điểm Cán bộ Phản biện / Chấm ngoài</td>
                 <td>20%</td>
                 <td><strong>{revScore !== null ? revScore.toFixed(1) : '—'}</strong></td>
-                <td>-</td>
-                <td>-</td>
+                <td>{revGrade ? revGrade.gpa4.toFixed(1) : '—'}</td>
+                <td>{revGrade ? revGrade.letterGrade : '—'}</td>
               </tr>
               <tr>
                 <td style={{ textAlign: 'left' }}>3. Điểm Hội đồng Bảo vệ UTC</td>
                 <td>50%</td>
                 <td><strong>{comScore !== null ? comScore.toFixed(1) : '—'}</strong></td>
-                <td>-</td>
-                <td>-</td>
+                <td>{comGrade ? comGrade.gpa4.toFixed(1) : '—'}</td>
+                <td>{comGrade ? comGrade.letterGrade : '—'}</td>
               </tr>
               <tr style={{ background: '#f8fafc' }}>
                 <td style={{ textAlign: 'left', fontWeight: 'bold' }}>

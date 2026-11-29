@@ -275,6 +275,27 @@ class SecureMediaDownloadTestCase(APITestCase):
         self.assertIn("attachment", response["Content-Disposition"])
         self.assertIn("no-store", response["Cache-Control"])
 
+    def test_10b_credentialed_download_uses_exact_allowed_origin(self):
+        """Credentialed Vercel downloads must never return wildcard CORS."""
+        token = str(AccessToken.for_user(self.user_stu1))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        frontend_origin = "https://smart-fyp-management-khaki.vercel.app"
+
+        with override_settings(
+            MEDIA_ROOT=self.temp_media_dir,
+            CORS_ALLOWED_ORIGINS=[frontend_origin],
+            CORS_ALLOW_CREDENTIALS=True,
+        ):
+            response = self.client.get(
+                f"/media/chat_attachments/{self.sample_file_name}",
+                HTTP_ORIGIN=frontend_origin,
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Access-Control-Allow-Origin"], frontend_origin)
+        self.assertNotEqual(response["Access-Control-Allow-Origin"], "*")
+        self.assertEqual(response["Access-Control-Allow-Credentials"], "true")
+
     def test_11_cookie_refresh_token_rotation(self):
         """CookieTokenRefreshAPIView successfully rotates refresh token and returns new access token."""
         from rest_framework_simplejwt.tokens import RefreshToken

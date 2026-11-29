@@ -92,6 +92,7 @@ const SupervisorDashboard: React.FC = () => {
       'supervision',
       'eval',
       'council_defense',
+      'reviewer_schedule',
       'reviewer',
       'deferrals',
       'utc_graduation',
@@ -122,6 +123,8 @@ const SupervisorDashboard: React.FC = () => {
         return 'council_defense';
       case 'reviewer':
         return 'reviewer';
+      case 'reviewer_schedule':
+        return 'reviewer_schedule';
       case 'deferrals':
         return 'deferrals';
       default:

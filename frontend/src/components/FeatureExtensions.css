@@ -14,6 +14,8 @@
   color: #1e293b;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  container-type: inline-size;
 }
 
 .utc-feature-card:hover {
@@ -58,11 +60,11 @@
 
 .utc-version-form-grid {
   display: grid;
-  grid-template-columns: 140px 1fr;
-  gap: 10px;
+  grid-template-columns: minmax(120px, 0.75fr) minmax(0, 1.25fr);
+  gap: 12px;
 }
 
-@media (max-width: 640px) {
+@container (max-width: 430px) {
   .utc-version-form-grid {
     grid-template-columns: 1fr;
   }
@@ -72,6 +74,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .utc-field-label {
@@ -101,34 +104,65 @@
   box-shadow: 0 0 0 3px rgba(45, 70, 158, 0.12);
 }
 
-.utc-version-file-input {
+.utc-version-file-picker {
   height: 38px;
-  padding: 4px 8px;
   border: 1.5px solid #cbd5e1;
   border-radius: 8px;
   background-color: #ffffff;
-  color: #475569;
-  font-size: 0.78rem;
-  cursor: pointer;
   display: flex;
   align-items: center;
+  gap: 8px;
+  padding: 4px;
+  min-width: 0;
+  overflow: hidden;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.utc-version-file-input::-webkit-file-upload-button {
+.utc-version-file-picker:focus-within {
+  border-color: #2D469E;
+  box-shadow: 0 0 0 3px rgba(45, 70, 158, 0.12);
+}
+
+.utc-version-file-native {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.utc-version-file-button {
   background: #eff6ff;
   color: #1d4ed8;
   font-weight: 700;
   font-size: 0.75rem;
   border: 1px solid #bfdbfe;
-  padding: 4px 10px;
+  padding: 5px 9px;
   border-radius: 6px;
-  margin-right: 8px;
   cursor: pointer;
   transition: all 0.15s;
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
-.utc-version-file-input::-webkit-file-upload-button:hover {
+.utc-version-file-button:hover {
   background: #dbeafe;
+}
+
+.utc-version-file-name {
+  color: #94a3b8;
+  font-size: 0.75rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.utc-version-file-name.has-file {
+  color: #334155;
+  font-weight: 600;
 }
 
 .utc-version-text-input {
@@ -147,6 +181,28 @@
   border-color: #2D469E;
   outline: none;
   box-shadow: 0 0 0 3px rgba(45, 70, 158, 0.12);
+}
+
+.utc-version-form-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.utc-version-submit-wrap {
+  display: flex;
+  align-items: flex-end;
+}
+
+@container (max-width: 430px) {
+  .utc-version-form-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .utc-btn-submit-version {
+    width: 100%;
+  }
 }
 
 .utc-btn-submit-version {
@@ -226,6 +282,15 @@
   gap: 8px;
 }
 
+.utc-version-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
 .utc-version-badge {
   background: #e0f2fe;
   color: #0369a1;
@@ -247,7 +312,8 @@
   font-weight: 600;
   font-size: 0.8rem;
   text-decoration: none;
-  max-width: 200px;
+  max-width: min(100%, 260px);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -462,11 +528,21 @@
 }
 
 [data-theme="dark"] .utc-version-select,
-[data-theme="dark"] .utc-version-file-input,
+[data-theme="dark"] .utc-version-file-picker,
 [data-theme="dark"] .utc-version-text-input {
   background-color: #1e293b;
   border-color: #475569;
   color: #f1f5f9;
+}
+
+[data-theme="dark"] .utc-version-file-button {
+  background: #172554;
+  border-color: #1e40af;
+  color: #bfdbfe;
+}
+
+[data-theme="dark"] .utc-version-file-name.has-file {
+  color: #e2e8f0;
 }
 
 [data-theme="dark"] .utc-version-empty {

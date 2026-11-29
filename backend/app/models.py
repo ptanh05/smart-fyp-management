@@ -1087,6 +1087,26 @@ class EvaluationPolicy(models.Model):
         return f"Policy {self.batch.batch_code}: GVHD {int(self.weight_supervisor*100)}% - GVPB {int(self.weight_reviewer*100)}% - HĐ {int(self.weight_council*100)}%"
 
 
+def convert_score_to_utc_grade(score10):
+    """Quy đổi theo bảng điểm UTC áp dụng từ K59 đến khóa hiện tại."""
+    score = max(0.0, min(10.0, float(score10)))
+    bands = (
+        (9.5, 4.0, "A+", "Giỏi"),
+        (8.5, 3.8, "A", "Giỏi"),
+        (8.0, 3.5, "B+", "Khá"),
+        (7.0, 3.0, "B", "Khá"),
+        (6.0, 2.5, "C+", "Trung bình"),
+        (5.5, 2.0, "C", "Trung bình"),
+        (4.5, 1.5, "D+", "Trung bình yếu"),
+        (4.0, 1.0, "D", "Trung bình yếu"),
+        (2.0, 0.5, "F+", "Kém"),
+        (0.0, 0.0, "F", "Kém"),
+    )
+    for minimum, score4, letter, classification in bands:
+        if score >= minimum:
+            return score4, letter, classification, score >= 4.0
+
+
 class FinalGradeSummary(models.Model):
     """Bảng điểm tổng hợp cuối cùng của Đồ án Tốt nghiệp (Single Source of Truth)"""
     project = models.OneToOneField(GraduationProject, on_delete=models.CASCADE, related_name="final_grade_summary")
@@ -1113,59 +1133,26 @@ class FinalGradeSummary(models.Model):
         w_rev = policy.weight_reviewer if policy else 0.2
         w_cou = policy.weight_council if policy else 0.5
 
-        s_sup = self.supervisor_score or 0.0
-        s_rev = self.reviewer_score or 0.0
-        s_cou = self.council_avg_score or 0.0
+        # Không coi thành phần chưa chấm là 0 vì sẽ tạo điểm tổng kết sai.
+        if any(score is None for score in (self.supervisor_score, self.reviewer_score, self.council_avg_score)):
+            self.final_score_10 = None
+            self.final_score_4 = None
+            self.final_letter_grade = None
+            self.classification = None
+            self.is_passed = False
+            self.save()
+            return
+
+        s_sup = self.supervisor_score
+        s_rev = self.reviewer_score
+        s_cou = self.council_avg_score
 
         score10 = round((s_sup * w_sup) + (s_rev * w_rev) + (s_cou * w_cou), 2)
         self.final_score_10 = score10
 
-        # Thang 4 & Điểm chữ theo Quy chế UTC
-        if score10 >= 9.0:
-            self.final_score_4 = 4.0
-            self.final_letter_grade = "A+"
-            self.classification = "Xuất sắc"
-            self.is_passed = True
-        elif score10 >= 8.5:
-            self.final_score_4 = 4.0
-            self.final_letter_grade = "A"
-            self.classification = "Giỏi"
-            self.is_passed = True
-        elif score10 >= 8.0:
-            self.final_score_4 = 3.5
-            self.final_letter_grade = "B+"
-            self.classification = "Khá giỏi"
-            self.is_passed = True
-        elif score10 >= 7.0:
-            self.final_score_4 = 3.0
-            self.final_letter_grade = "B"
-            self.classification = "Khá"
-            self.is_passed = True
-        elif score10 >= 6.5:
-            self.final_score_4 = 2.5
-            self.final_letter_grade = "C+"
-            self.classification = "Trung bình khá"
-            self.is_passed = True
-        elif score10 >= 5.5:
-            self.final_score_4 = 2.0
-            self.final_letter_grade = "C"
-            self.classification = "Trung bình"
-            self.is_passed = True
-        elif score10 >= 5.0:
-            self.final_score_4 = 1.5
-            self.final_letter_grade = "D+"
-            self.classification = "Trung bình yếu"
-            self.is_passed = True
-        elif score10 >= 4.0:
-            self.final_score_4 = 1.0
-            self.final_letter_grade = "D"
-            self.classification = "Yếu"
-            self.is_passed = True
-        else:
-            self.final_score_4 = 0.0
-            self.final_letter_grade = "F"
-            self.classification = "Kém (Không đạt)"
-            self.is_passed = False
+        self.final_score_4, self.final_letter_grade, self.classification, self.is_passed = (
+            convert_score_to_utc_grade(score10)
+        )
 
         self.save()
 
