@@ -146,6 +146,35 @@ class GD6LiveFixesTests(APITestCase):
         self.proj.refresh_from_db()
         self.assertEqual(self.proj.status, "PASSED")
 
+        # Terminal means terminal: neither restart nor reset-to-waiting is allowed.
+        restart_res = self.client.post(
+            "/app/council/chair/set-defense-status/",
+            {"council_id": self.council.id, "project_id": self.proj.id, "defense_status": "DEFENDING"},
+            format="json",
+        )
+        self.assertEqual(restart_res.status_code, status.HTTP_409_CONFLICT)
+        reset_res = self.client.post(
+            "/app/council/chair/set-defense-status/",
+            {"council_id": self.council.id, "project_id": self.proj.id, "defense_status": "WAITING"},
+            format="json",
+        )
+        self.assertEqual(reset_res.status_code, status.HTTP_409_CONFLICT)
+        self.proj.refresh_from_db()
+        self.assertEqual(self.proj.status, "PASSED")
+
+        # Even if another flow resets status to DEFENSE_READY, a fully-scored
+        # project must NOT be able to start a new defense turn.
+        type(self.proj).objects.filter(pk=self.proj.pk).update(status="DEFENSE_READY")
+        reopen_res = self.client.post(
+            "/app/council/chair/set-defense-status/",
+            {"council_id": self.council.id, "project_id": self.proj.id, "defense_status": "DEFENDING"},
+            format="json",
+        )
+        self.assertEqual(reopen_res.status_code, status.HTTP_409_CONFLICT)
+        self.proj.refresh_from_db()
+        self.assertEqual(self.proj.status, "DEFENSE_READY")
+        type(self.proj).objects.filter(pk=self.proj.pk).update(status="PASSED")
+
         # Lock council -> live-session MUST return 200 (not 500 AttributeError on locked_at)
         lock_res = self.client.post(
             "/app/council/toggle-lock/",

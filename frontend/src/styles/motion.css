@@ -50,13 +50,13 @@
 
 /* ---------- 1. Chuyển trang / chuyển tab ---------- */
 .m-page {
-  animation: m-page-in var(--m-dur-base) var(--m-ease-out) both;
+  animation: m-page-in var(--m-dur-base) var(--m-ease-out) backwards; /* backwards: không giữ transform sau khi chạy xong -> modal position:fixed căn giữa màn hình */
 }
 
 /* ---------- 3. Danh sách / bảng: các dòng hiện so le ---------- */
 .m-stagger > *,
 table.m-stagger tbody > tr {
-  animation: m-rise var(--m-dur-base) var(--m-ease-out) both;
+  animation: m-rise var(--m-dur-base) var(--m-ease-out) backwards;
 }
 .m-stagger > *:nth-child(1), table.m-stagger tbody > tr:nth-child(1) { animation-delay: 0ms; }
 .m-stagger > *:nth-child(2), table.m-stagger tbody > tr:nth-child(2) { animation-delay: 30ms; }
@@ -84,7 +84,7 @@ table.m-stagger tbody > tr {
   transition: width 700ms var(--m-ease-out);
 }
 .utc-bpb-step {
-  animation: m-rise var(--m-dur-base) var(--m-ease-out) both;
+  animation: m-rise var(--m-dur-base) var(--m-ease-out) backwards;
 }
 .utc-bpb-step:nth-child(2) { animation-delay: 40ms; }
 .utc-bpb-step:nth-child(3) { animation-delay: 80ms; }

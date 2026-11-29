@@ -1826,8 +1826,10 @@ class AcademicClearanceService:
         """
         if project.academic_clearance_status == "CLEARED":
             if project.is_eligible_for_defense:
-                project.status = "DEFENSE_READY"
-                project.save(update_fields=["status"])
+                # Không kéo đồ án đã/đang bảo vệ lùi về DEFENSE_READY
+                if project.status not in {"DEFENDING", "DEFENDED", "PASSED", "FAILED"}:
+                    project.status = "DEFENSE_READY"
+                    project.save(update_fields=["status"])
                 return True, "Đủ điều kiện bảo vệ đồ án tốt nghiệp"
         return False, "Chưa hoàn tất điều kiện học vụ cuối, chuyển sang xét bảo lưu đồ án"
 

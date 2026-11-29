@@ -1883,7 +1883,11 @@ class SupervisorDefenseEvaluationAPIView(APIView):
             if not is_draft:
                 project.is_eligible_for_defense = is_eligible
                 if is_eligible:
-                    project.status = "DEFENSE_READY"
+                    # Không kéo đồ án đã/đang bảo vệ lùi về DEFENSE_READY
+                    if project.status not in {"DEFENDING", "DEFENDED", "PASSED", "FAILED"}:
+                        project.status = "DEFENSE_READY"
+                elif project.status in {"DEFENDING", "DEFENDED", "PASSED", "FAILED"}:
+                    pass
                 else:
                     project.status = "DEFERRED"
                     project.deferral_status = "APPROVED"
@@ -2879,17 +2883,54 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
             return Response({"detail": "Chỉ Chủ tịch hội đồng (hoặc Thư ký) mới có quyền điều hành trạng thái buổi bảo vệ."}, status=status.HTTP_403_FORBIDDEN)
 
         council = council_member.council
-        defense_status = request.data.get("defense_status", "DEFENDING")  # DEFENDING, DEFENDED, WAITING
+        defense_status = str(request.data.get("defense_status", "DEFENDING")).upper()
+        if defense_status not in {"DEFENDING", "DEFENDED", "WAITING"}:
+            return Response(
+                {"defense_status": ["Trạng thái phải là DEFENDING, DEFENDED hoặc WAITING."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if not project_id:
             return Response({"detail": "project_id là bắt buộc."}, status=status.HTTP_400_BAD_REQUEST)
 
         project = get_object_or_404(GraduationProject, id=project_id, council=council)
+        terminal_statuses = {"DEFENDED", "PASSED", "FAILED"}
+
+        if project.status in terminal_statuses:
+            return Response(
+                {"detail": "Lượt bảo vệ của sinh viên này đã kết thúc và không thể bắt đầu lại."},
+                status=status.HTTP_409_CONFLICT,
+            )
 
         with transaction.atomic():
             if defense_status == "DEFENDING":
-                # If there's another project currently defending in council, mark it DEFENDED
-                GraduationProject.objects.filter(council=council, status="DEFENDING").exclude(id=project.id).update(status="DEFENDED")
+                other_defending = GraduationProject.objects.filter(
+                    council=council, status="DEFENDING"
+                ).exclude(id=project.id).first()
+                if other_defending:
+                    return Response(
+                        {"detail": f"Sinh viên {other_defending.student.registration_no} đang bảo vệ. Hãy kết thúc lượt hiện tại trước."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                if project.status not in {"DEFENSE_READY", "WAITING"}:
+                    return Response(
+                        {"detail": "Đồ án chưa ở trạng thái sẵn sàng để bắt đầu bảo vệ."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                # Chặn mở lại lượt bảo vệ khi Hội đồng đã chấm đủ điểm (kể cả khi
+                # status bị luồng khác đặt lại về DEFENSE_READY).
+                start_eligible_members = [
+                    m for m in council.members.select_related("user", "supervisor").all()
+                    if not _is_member_project_supervisor(m, project) and not _is_member_project_reviewer(m, project)
+                ]
+                start_scored_count = CouncilLiveScore.objects.filter(
+                    project=project, member__in=start_eligible_members
+                ).values("member_id").distinct().count()
+                if start_eligible_members and start_scored_count >= len(start_eligible_members):
+                    return Response(
+                        {"detail": "Sinh viên này đã bảo vệ xong và Hội đồng đã chấm đủ điểm, không thể bắt đầu lại lượt bảo vệ."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
 
                 project.status = "DEFENDING"
                 project.save(update_fields=["status"])
@@ -2899,6 +2940,11 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
 
                 status_msg = f"Đã chuyển sinh viên {project.student.user.get_full_name()} ({project.student.registration_no}) sang trạng thái 'Đang bảo vệ'."
             elif defense_status == "DEFENDED":
+                if project.status != "DEFENDING":
+                    return Response(
+                        {"detail": "Chỉ có thể kết thúc lượt đang ở trạng thái Đang bảo vệ."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
                 summary = getattr(project, "final_grade_summary", None)
                 eligible_members = [
                     m for m in council.members.select_related("user", "supervisor").all()
@@ -4934,7 +4980,9 @@ class SupervisorConfirmStage5CompletionAPIView(APIView):
 
         project.is_eligible_for_defense = True
         project.supervisor_defense_confirmed = True
-        project.status = "DEFENSE_READY"
+        # Không kéo đồ án đã/đang bảo vệ lùi về DEFENSE_READY (tránh mở lại lượt bảo vệ)
+        if project.status not in {"DEFENDING", "DEFENDED", "PASSED", "FAILED"}:
+            project.status = "DEFENSE_READY"
         project.save(update_fields=["is_eligible_for_defense", "supervisor_defense_confirmed", "status"])
 
         AuditLog.objects.create(

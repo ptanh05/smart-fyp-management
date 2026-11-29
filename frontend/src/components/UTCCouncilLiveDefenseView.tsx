@@ -154,7 +154,9 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
   const canOperateSession = isChair || isSecretary;
 
   const currentDefendingProject = projects.find(
-    (p) => p.defense_status === 'DEFENDING' || p.id === councilData?.current_defending_project_id
+    (p) =>
+      p.defense_status === 'DEFENDING' &&
+      !['DEFENDED', 'PASSED', 'FAILED'].includes(p.status)
   );
 
   // Set defense status (Chair / Secretary)
@@ -664,7 +666,12 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
           {projects.map((p, idx) => {
             const hasMyScore = !!p.my_score;
             const isCurrentlyDefending = p.defense_status === 'DEFENDING';
-            const isDefended = p.defense_status === 'DEFENDED';
+            const isDefenseCompleted =
+              !isCurrentlyDefending &&
+              (['DEFENDED', 'COMPLETED'].includes(p.defense_status) ||
+                ['DEFENDED', 'PASSED', 'FAILED'].includes(p.status) ||
+                // Hội đồng đã chấm đủ điểm => coi như đã bảo vệ xong, không cho bắt đầu lại
+                Boolean(p.scoring_summary?.is_fully_graded));
             const isMatrixOpen = expandedMatrixId === p.id;
             const myConflictRole = getMyProjectConflict(p);
 
@@ -694,12 +701,12 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                           Đang bảo vệ
                         </span>
                       )}
-                      {isDefended && (
+                      {isDefenseCompleted && (
                         <span className="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
                           🏁 Đã bảo vệ
                         </span>
                       )}
-                      {!isCurrentlyDefending && !isDefended && (
+                      {!isCurrentlyDefending && !isDefenseCompleted && (
                         <span className="px-2 py-0.5 rounded text-xs font-semibold utc-live-btn-neutral">
                           ⏳ Chờ bảo vệ
                         </span>
@@ -756,6 +763,8 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                         <span className="text-xs utc-live-muted">Điểm của Thầy/Cô:</span>
                         <p className="text-base font-bold text-emerald-600 dark:text-emerald-400">{p.my_score.total_score} / 10đ</p>
                       </div>
+                    ) : myConflictRole ? (
+                      <span className="text-xs utc-live-muted italic mr-1">Không chấm (xung đột)</span>
                     ) : (
                       <span className="text-xs text-amber-600 dark:text-amber-400 italic mr-1">Chưa chấm</span>
                     )}
@@ -796,14 +805,13 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                           >
                             ⏹ Kết thúc BV
                           </button>
-                        ) : isDefended ? (
-                          <button
-                            disabled={operatingProjectId === p.id}
-                            onClick={() => handleSetDefenseStatus(p.id, 'DEFENDING')}
-                            className="px-3.5 py-2 rounded-lg utc-live-btn-neutral text-xs font-semibold transition"
+                        ) : isDefenseCompleted ? (
+                          <span
+                            className="inline-flex items-center rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800"
+                            title="Lượt bảo vệ đã kết thúc và không thể mở lại"
                           >
-                            🔄 Mở lại BV
-                          </button>
+                            🔒 Đã kết thúc bảo vệ
+                          </span>
                         ) : (
                           <button
                             disabled={operatingProjectId === p.id}
