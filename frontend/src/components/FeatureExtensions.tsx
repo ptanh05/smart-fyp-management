@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { apiService } from '../services/api';
 import type { SubmissionKind, SubmissionVersion, TopicSimilarityResult } from '../services/api';
 import { notify, notifyError, promptDialog } from '../utils/notify';
+import { safeExternalUrl } from '../utils/safeUrl';
 import './FeatureExtensions.css';
 
 const KIND_LABELS: Record<SubmissionKind, string> = {
@@ -201,7 +202,7 @@ export function SubmissionVersionsPanel({
                     <span className="utc-version-kind">{KIND_LABELS[v.kind]}</span>
                     {v.file_url ? (
                       <a
-                        href={v.file_url}
+                        href={safeExternalUrl(v.file_url)}
                         className="utc-version-filename"
                         title={v.original_name}
                         onClick={(event) => {

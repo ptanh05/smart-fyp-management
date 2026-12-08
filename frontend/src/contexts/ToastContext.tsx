@@ -1,4 +1,4 @@
-﻿import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+﻿import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 
 export type ToastType = 'info' | 'success' | 'warning' | 'error';
 
@@ -16,31 +16,61 @@ interface ToastContextType {
   isOnline: boolean;
 }
 
+const MAX_TOASTS = 5;
 const ToastContext = createContext<ToastContextType | undefined>(undefined);
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  const removeToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+  const clearTimer = useCallback((id: string) => {
+    const timer = timersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
   }, []);
+
+  const removeToast = useCallback(
+    (id: string) => {
+      clearTimer(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    },
+    [clearTimer]
+  );
 
   const showToast = useCallback(
     (message: string, type: ToastType = 'info', duration: number = 4000) => {
       const id = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
       const newToast: ToastMessage = { id, message, type, duration };
 
-      setToasts((prev) => [...prev, newToast]);
+      setToasts((prev) => {
+        const next = [...prev, newToast];
+        if (next.length > MAX_TOASTS) {
+          const evicted = next.slice(0, next.length - MAX_TOASTS);
+          evicted.forEach((t) => clearTimer(t.id));
+          return next.slice(next.length - MAX_TOASTS);
+        }
+        return next;
+      });
 
       if (duration > 0) {
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           removeToast(id);
         }, duration);
+        timersRef.current.set(id, timer);
       }
     },
-    [removeToast]
+    [clearTimer, removeToast]
   );
+
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach((timer) => clearTimeout(timer));
+      timersRef.current.clear();
+    };
+  }, []);
 
   // Thông báo khi bị đăng xuất do hết phiên (cờ đặt bởi axios interceptor trước khi chuyển trang)
   useEffect(() => {

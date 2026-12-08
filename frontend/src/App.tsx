@@ -23,13 +23,13 @@ const RouteLoadingFallback: React.FC = () => (
       style={{
         width: '42px',
         height: '42px',
-        border: '3.5px solid #e2e8f0',
-        borderTop: '3.5px solid #003366',
+        border: '3.5px solid var(--divider, #e2e8f0)',
+        borderTop: '3.5px solid var(--utc-navy, #003366)',
         borderRadius: '50%',
         animation: 'spin 0.8s linear infinite',
       }}
     />
-    <span style={{ color: '#64748b', fontSize: '0.95rem', fontWeight: 500 }}>
+    <span style={{ color: 'var(--text-soft, #64748b)', fontSize: '0.95rem', fontWeight: 500 }}>
       Đang tải trang...
     </span>
   </div>

@@ -157,10 +157,15 @@ const StudentDashboard: React.FC = () => {
     }
   };
 
-  const loadData = async () => {
+  const profileLoadedRef = useRef(false);
+
+  const loadData = useCallback(async (background = false) => {
     try {
-      setLoading(true);
+      if (!background && !profileLoadedRef.current) {
+        setLoading(true);
+      }
       const profileData = await apiService.getStudentProfile();
+      profileLoadedRef.current = true;
       setProfile(profileData);
       loadSupervisionLogs();
     } catch (error) {
@@ -168,10 +173,6 @@ const StudentDashboard: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadData();
   }, []);
 
   /**
@@ -201,24 +202,24 @@ const StudentDashboard: React.FC = () => {
     }, { replace: true });
   }, [setSearchParams, profile, applyGraduationSubtab]);
 
-  // Reload overview data when switching back to overview
+  // Reload overview data on initial mount or switching back to overview (silently after first load)
   useEffect(() => {
-    if (activeTab === 'overview') {
-      loadData();
+    if (activeTab === 'overview' || !profileLoadedRef.current) {
+      loadData(profileLoadedRef.current);
     }
-  }, [activeTab]);
+  }, [activeTab, loadData]);
 
   // Auto-sync when internet reconnects without reloading the page
   useEffect(() => {
     const handleOnlineSync = () => {
-      loadData();
+      loadData(true);
     };
 
     window.addEventListener('app:online-sync', handleOnlineSync);
     return () => {
       window.removeEventListener('app:online-sync', handleOnlineSync);
     };
-  }, [activeTab]);
+  }, [loadData]);
 
   if (loading || !student) {
     return (
@@ -430,7 +431,7 @@ const StudentDashboard: React.FC = () => {
                 <button
                   type="button"
                   className="utc-header-refresh-btn"
-                  onClick={loadData}
+                  onClick={() => void loadData()}
                 >
                   🔄 {tr(isEn, 'Tải Lại', 'Reload')}
                 </button>
@@ -533,7 +534,7 @@ const StudentDashboard: React.FC = () => {
                       <button
                         type="button"
                         className="utc-batch-banner-cta"
-                        onClick={() => setActiveTab(currentStageInfo.key)}
+                        onClick={() => handleTabChange(currentStageInfo.key)}
                       >
                         <span>{currentStageInfo.icon}</span>
                         <span>
@@ -553,7 +554,7 @@ const StudentDashboard: React.FC = () => {
               )}
 
               <div className="card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
                   <h2 style={{ margin: 0 }}>{t('profile.title', 'Thông Tin Cá Nhân & Hồ Sơ UTC')}</h2>
                   {isPhase6Finished ? (
                     <button
@@ -611,7 +612,7 @@ const StudentDashboard: React.FC = () => {
 
               {/* Online Meeting Link & Supervision Schedule on Student Dashboard */}
               <div className="card" style={{ marginTop: '20px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
                   <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <span>🗓️</span> {tr(isEn, 'Lịch Hẹn Gặp & Họp Trực Tuyến Với GVHD', 'Supervision Meetings & Online Schedule')}
                   </h2>

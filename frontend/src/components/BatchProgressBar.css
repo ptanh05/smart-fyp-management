@@ -46,6 +46,7 @@
 
 .utc-bpb-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-weight: 800;
@@ -429,6 +430,10 @@
 [data-theme="dark"] .utc-bpb-step-label,
 [data-theme="dark"] .utc-bpb-next-value,
 [data-theme="dark"] .utc-bpb-empty-text strong { color: var(--text-strong); }
+[data-theme="dark"] .utc-bpb-skeleton-line,
+[data-theme="dark"] .utc-bpb-skeleton-step,
+.dark .utc-bpb-skeleton-line,
+.dark .utc-bpb-skeleton-step { background: var(--surface-3, #1e293b); }
 [data-theme="dark"] .utc-bpb-subtitle,
 [data-theme="dark"] .utc-bpb-step-status,
 [data-theme="dark"] .utc-bpb-step-desc,

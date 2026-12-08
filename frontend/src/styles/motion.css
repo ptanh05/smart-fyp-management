@@ -136,6 +136,20 @@ table.m-stagger tbody > tr {
   border-radius: 8px;
 }
 
+[data-theme="dark"] .m-skeleton,
+.dark .m-skeleton {
+  background: linear-gradient(90deg, #16233f 25%, #243a60 37%, #16233f 63%);
+  background-size: 400% 100%;
+}
+
+.animate-fadeIn {
+  animation: m-fade var(--m-dur-base) var(--m-ease-out) both;
+}
+
+.animate-fadeInUp {
+  animation: m-rise var(--m-dur-base) var(--m-ease-out) both;
+}
+
 /* ---------- Tôn trọng cài đặt "Giảm chuyển động" của hệ điều hành ---------- */
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { apiService } from '../services/api';
 import type { ProjectCategory, Student } from '../types';
 import DebouncedSubmitButton from './DebouncedSubmitButton';
+import { getErrorMessage } from '../utils/notify';
 import { useModalGuard } from '../utils/modalHooks';
 import './Modal.css';
 
@@ -76,7 +77,7 @@ const GroupRequestModal: React.FC<GroupRequestModalProps> = ({
       // Modal will be closed by parent component on success
     } catch (error: any) {
       console.error('Failed to create group request:', error);
-      setError(error.response?.data?.message || error.message || 'Failed to send group request');
+      setError(getErrorMessage(error, 'Không thể gửi yêu cầu ghép nhóm.'));
     } finally {
       setLoading(false);
       inFlightRef.current = false;

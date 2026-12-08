@@ -1,10 +1,10 @@
-import { notify, notifyError } from '../utils/notify';
+import { notify, notifyError, getErrorMessage } from '../utils/notify';
 import { formatFullName } from '../utils/nameHelper';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from 'react-i18next';
-import { apiService, apiClient, API_BASE_URL } from '../services/api';
+import { apiService, apiClient } from '../services/api';
 import type { Supervisor, SupervisorOfStudentGroup } from '../types';
 import Navbar from '../components/Navbar';
 import UTCAppLayout from '../components/UTCAppLayout';
@@ -40,9 +40,18 @@ const SupervisorDashboard: React.FC = () => {
   const { t, i18n } = useTranslation();
   const isEn = isEnglish(i18n?.resolvedLanguage || i18n?.language);
   const { user, logout } = useAuth();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const supervisor = user as Supervisor;
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'overview');
+
+  const handleTabChange = (nextTab: string) => {
+    setActiveTab(nextTab);
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', nextTab);
+      return next;
+    }, { replace: true });
+  };
 
   // Sync activeTab with URL search params and global notification events
   useEffect(() => {
@@ -169,8 +178,7 @@ const SupervisorDashboard: React.FC = () => {
       setIsBroadcastModalOpen(false);
       setBroadcastForm({ title: '', message: '' });
     } catch (err: any) {
-      const msg = err.response?.data?.message || err.message || 'Không thể gửi thông báo. Vui lòng thử lại.';
-      setBroadcastError(msg);
+      setBroadcastError(getErrorMessage(err, 'Không thể gửi thông báo. Vui lòng thử lại.'));
     } finally {
       setBroadcasting(false);
     }
@@ -184,7 +192,7 @@ const SupervisorDashboard: React.FC = () => {
       try {
         setBatchesLoading(true);
         const token = localStorage.getItem('access_token');
-        const res = await apiClient.get(`${API_BASE_URL}/supervisor/my-batches/`, {
+        const res = await apiClient.get('/supervisor/my-batches/', {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
         const list = Array.isArray(res.data) ? res.data : [];
@@ -240,7 +248,7 @@ const SupervisorDashboard: React.FC = () => {
       const token = localStorage.getItem('access_token');
       const [profileData, projRes] = await Promise.all([
         apiService.getSupervisorProfile(),
-        apiClient.get(`${API_BASE_URL}/supervisor/graduation-projects/?batch_id=${batchId}`, {
+        apiClient.get(`/supervisor/graduation-projects/?batch_id=${batchId}`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {}
         }).catch(() => null),
       ]);
@@ -409,62 +417,62 @@ const SupervisorDashboard: React.FC = () => {
         <div className="tabs">
           <button
             className={`tab ${isGraduationStageTab ? 'active' : ''}`}
-            onClick={() => setActiveTab('utc_graduation')}
+            onClick={() => handleTabChange('utc_graduation')}
             style={{ fontWeight: 'bold', background: isGraduationStageTab ? '#2D469E' : undefined, color: isGraduationStageTab ? '#fff' : undefined }}
           >
-            🎓 {tr(isEn, 'Quản lý ĐATN UTC (Duyệt Đề cương, Báo cáo & Chấm Điểm)', 'UTC Thesis Management (Outlines, Reports & Grading)')}
+            🎓 {tr(isEn, 'Quản lý ĐATN (Đề cương & Chấm)', 'UTC Thesis Management')}
           </button>
           <button
             className={`tab ${activeTab === 'overview' ? 'active' : ''}`}
-            onClick={() => setActiveTab('overview')}
+            onClick={() => handleTabChange('overview')}
           >
             {t('nav.overview', 'Tổng Quan')}
           </button>
           <button
             className={`tab ${activeTab === 'requests' ? 'active' : ''}`}
-            onClick={() => setActiveTab('requests')}
+            onClick={() => handleTabChange('requests')}
           >
             {t('nav.requests', 'Yêu Cầu Từ Sinh Viên')}
           </button>
           <button
             className={`tab ${activeTab === 'groups' ? 'active' : ''}`}
-            onClick={() => setActiveTab('groups')}
+            onClick={() => handleTabChange('groups')}
           >
             {t('nav.groups', 'Nhóm Đồ Án Hướng Dẫn')}
           </button>
           <button
             className={`tab ${activeTab === 'offered_topics' ? 'active' : ''}`}
-            onClick={() => setActiveTab('offered_topics')}
+            onClick={() => handleTabChange('offered_topics')}
           >
             💡 {tr(isEn, 'Đề Tài Gợi Ý', 'Suggested Topics')}
           </button>
           <button
             className={`tab ${activeTab === 'documents' ? 'active' : ''}`}
-            onClick={() => setActiveTab('documents')}
+            onClick={() => handleTabChange('documents')}
           >
             {t('nav.documents', 'Tài Liệu Đồ Án')}
           </button>
           <button
             className={`tab ${activeTab === 'evaluations' ? 'active' : ''}`}
-            onClick={() => setActiveTab('evaluations')}
+            onClick={() => handleTabChange('evaluations')}
           >
             {t('nav.evaluations', 'Đánh Giá & Chấm Điểm')}
           </button>
           <button
             className={`tab ${activeTab === 'chat' ? 'active' : ''}`}
-            onClick={() => setActiveTab('chat')}
+            onClick={() => handleTabChange('chat')}
           >
             {t('nav.chat', 'Trao Đổi & Thảo Luận')}
           </button>
           <button
             className={`tab ${activeTab === 'audit' ? 'active' : ''}`}
-            onClick={() => setActiveTab('audit')}
+            onClick={() => handleTabChange('audit')}
           >
             {t('nav.auditLogs', 'Nhật Ký Hệ Thống')}
           </button>
           <button
             className={`tab ${activeTab === 'workload' ? 'active' : ''}`}
-            onClick={() => setActiveTab('workload')}
+            onClick={() => handleTabChange('workload')}
           >
             {tr(isEn, 'Khối Lượng & Chấm Điểm', 'Workload & Grading')}
           </button>
@@ -474,7 +482,7 @@ const SupervisorDashboard: React.FC = () => {
           {isGraduationStageTab && (
             <UTCSupervisorGraduationView
               initialTab={getSupervisorGraduationSubtab(activeTab)}
-              onSubtabChange={(st) => setActiveTab(st)}
+              onSubtabChange={(st) => handleTabChange(st)}
               onProjectsLoaded={(projs) => setGraduationProjects(projs)}
               batches={supervisorBatches}
               selectedBatchId={selectedBatchId}
@@ -484,15 +492,15 @@ const SupervisorDashboard: React.FC = () => {
 
           {activeTab === 'overview' && (
             <>
-              <RoleHomeWidget role="supervisor" batchId={selectedBatchId} onNavigateTab={setActiveTab} />
+              <RoleHomeWidget role="supervisor" batchId={selectedBatchId} onNavigateTab={handleTabChange} />
 
               <UTCFypTimeline
                 currentStep={profile?.timeline_step || 1}
-                onStageClick={(stageNum) => setActiveTab(`stage_${stageNum}`)}
+                onStageClick={(stageNum) => handleTabChange(`stage_${stageNum}`)}
               />
 
               <div className="card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
                   <h2 style={{ margin: 0 }}>{t('profile.title', 'Thông Tin Cá Nhân & Hồ Sơ UTC')}</h2>
                   <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                     <button
@@ -542,12 +550,20 @@ const SupervisorDashboard: React.FC = () => {
               {/* Broadcast Announcement Modal (Feature 2) */}
               {isBroadcastModalOpen && (
                 <div className="modal-overlay" onClick={broadcastModalGuard.handleOverlayClick}>
-                  <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '580px' }}>
-                    <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '18px 24px', borderBottom: '1px solid #e2e8f0' }}>
-                      <h3 style={{ margin: 0, fontSize: '1.2rem', color: '#0f172a' }}>📢 Gửi Thông Báo Chung Cho Các Nhóm</h3>
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Gửi thông báo chung cho các nhóm"
+                    className="modal-content"
+                    onClick={(e) => e.stopPropagation()}
+                    style={{ maxWidth: '580px', maxHeight: '90dvh', overflowY: 'auto' }}
+                  >
+                    <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '18px 24px', borderBottom: '1px solid var(--divider, #e2e8f0)' }}>
+                      <h3 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--text-strong, #0f172a)' }}>📢 Gửi Thông Báo Chung Cho Các Nhóm</h3>
                       <button 
                         onClick={broadcastModalGuard.requestClose}
-                        style={{ background: 'none', border: 'none', fontSize: '1.4rem', cursor: 'pointer', color: '#64748b' }}
+                        aria-label="Đóng hộp thoại gửi thông báo"
+                        style={{ background: 'none', border: 'none', fontSize: '1.4rem', cursor: 'pointer', color: 'var(--text-soft, #64748b)' }}
                       >
                         ×
                       </button>
@@ -555,18 +571,18 @@ const SupervisorDashboard: React.FC = () => {
 
                     <form onSubmit={handleBroadcastSubmit}>
                       <div className="modal-body" style={{ padding: '20px 24px' }}>
-                        <div style={{ padding: '10px 14px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', color: '#1e40af', fontSize: '0.85rem', marginBottom: '16px', lineHeight: 1.5 }}>
+                        <div className="bg-blue-50 border border-blue-200 text-blue-800 dark:bg-blue-950/40 dark:border-blue-800/50 dark:text-blue-200" style={{ padding: '10px 14px', borderRadius: '8px', fontSize: '0.85rem', marginBottom: '16px', lineHeight: 1.5 }}>
                           ℹ️ Thông báo này sẽ được gửi ngay lập tức tới <b>toàn bộ sinh viên</b> thuộc các nhóm đồ án do thầy/cô hướng dẫn.
                         </div>
 
                         {broadcastError && (
-                          <div style={{ padding: '10px 14px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', color: '#dc2626', fontSize: '0.85rem', marginBottom: '16px' }}>
+                          <div className="bg-red-50 border border-red-200 text-red-700 dark:bg-red-950/40 dark:border-red-800/50 dark:text-red-300" style={{ padding: '10px 14px', borderRadius: '8px', fontSize: '0.85rem', marginBottom: '16px' }}>
                             {broadcastError}
                           </div>
                         )}
 
                         <div className="form-group" style={{ marginBottom: '16px' }}>
-                          <label style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: '#334155', fontSize: '0.9rem' }}>
+                          <label style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: 'var(--text-body, #334155)', fontSize: '0.9rem' }}>
                             Tiêu đề thông báo <span style={{ color: '#ef4444' }}>*</span>
                           </label>
                           <input
@@ -578,7 +594,7 @@ const SupervisorDashboard: React.FC = () => {
                             style={{
                               width: '100%',
                               padding: '10px 12px',
-                              border: '1px solid #cbd5e1',
+                              border: '1px solid var(--border-strong, #cbd5e1)',
                               borderRadius: '6px',
                               fontSize: '14px',
                               boxSizing: 'border-box',
@@ -588,7 +604,7 @@ const SupervisorDashboard: React.FC = () => {
                         </div>
 
                         <div className="form-group" style={{ marginBottom: '8px' }}>
-                          <label style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: '#334155', fontSize: '0.9rem' }}>
+                          <label style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: 'var(--text-body, #334155)', fontSize: '0.9rem' }}>
                             Nội dung thông báo chi tiết <span style={{ color: '#ef4444' }}>*</span>
                           </label>
                           <textarea
@@ -600,7 +616,7 @@ const SupervisorDashboard: React.FC = () => {
                             style={{
                               width: '100%',
                               padding: '10px 12px',
-                              border: '1px solid #cbd5e1',
+                              border: '1px solid var(--border-strong, #cbd5e1)',
                               borderRadius: '6px',
                               fontSize: '14px',
                               boxSizing: 'border-box',
@@ -615,8 +631,8 @@ const SupervisorDashboard: React.FC = () => {
                         justifyContent: 'flex-end', 
                         gap: '12px', 
                         padding: '14px 24px', 
-                        borderTop: '1px solid #e2e8f0',
-                        backgroundColor: '#f8fafc',
+                        borderTop: '1px solid var(--divider, #e2e8f0)',
+                        backgroundColor: 'var(--surface-2, #f8fafc)',
                       }}>
                         <button 
                           type="button"
@@ -649,14 +665,14 @@ const SupervisorDashboard: React.FC = () => {
 
           {activeTab === 'requests' && (
             <div className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
                 <h2>Student Requests</h2>
                 <button className="btn btn-secondary" onClick={loadSupervisorRequests}>
                   Refresh
                 </button>
               </div>
               <div style={{ marginBottom: '20px' }}>
-                <h3 style={{ marginBottom: '10px', color: '#333' }}>Pending Requests</h3>
+                <h3 style={{ marginBottom: '10px', color: 'var(--text-strong, #333)' }}>Pending Requests</h3>
                 <SupervisorRequestsList
                   requests={supervisorRequests.filter((r) => r.status === 'pending')}
                   viewType="supervisor"

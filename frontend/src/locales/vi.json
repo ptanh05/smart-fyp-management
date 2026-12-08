@@ -66,7 +66,8 @@
     "emailPlaceholder": "Nhập email UTC (Ví dụ: gvdemo@utc.edu.vn)",
     "submit": "ĐĂNG NHẬP",
     "loggingIn": "ĐANG ĐĂNG NHẬP...",
-    "loginFailed": "Đăng nhập thất bại. Vui lòng kiểm tra lại tài khoản."
+    "loginFailed": "Đăng nhập thất bại. Vui lòng kiểm tra lại tài khoản.",
+    "throttled": "Bạn đã thử quá nhiều lần. Vui lòng thử lại sau ít phút."
   },
   "profile": {
     "title": "Thông Tin Cá Nhân & Hồ Sơ UTC",
@@ -94,7 +95,8 @@
     "printUTCSheet": "In Biên Bản / Phiếu Chấm UTC",
     "exportReport": "Xuất Báo Cáo Điểm Excel",
     "timelineTitle": "Lịch Trình Tiến Độ Đồ Án Tốt Nghiệp UTC",
-    "facultyAnalytics": "Thống Kê Đề Tài Theo Bộ Môn - Khoa CNTT UTC"
+    "facultyAnalytics": "Thống Kê Đề Tài Theo Bộ Môn - Khoa CNTT UTC",
+    "broadcastAnnouncement": "Gửi Thông Báo Chung"
   },
   "analytics": {
     "title": "Thống Kê Tổng Quan Đồ Án",

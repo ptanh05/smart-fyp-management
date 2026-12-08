@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, type ReactNode } from 'react';
 import { apiService } from '../services/api';
 import type { UserType, Student, Supervisor, CommitteeMember, ExternalExaminer } from '../types';
 
@@ -17,8 +17,20 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [user, setUser] = useState<Student | Supervisor | CommitteeMember | ExternalExaminer | null>(null);
   const [userType, setUserType] = useState<UserType | null>(null);
   const [loading, setLoading] = useState(true);
+  const loggingOutRef = useRef(false);
+
+  const clearClientSession = useCallback(() => {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    localStorage.removeItem('user_type');
+    // Dữ liệu theo phiên của người dùng trước, không để lọt sang tài khoản khác trên máy dùng chung.
+    localStorage.removeItem('supervisor_selected_batch_id');
+    setUser(null);
+    setUserType(null);
+  }, []);
 
   const login = (token: string, refreshTokenOrType: string | UserType, type?: UserType) => {
+    loggingOutRef.current = false;
     const actualUserType = (type ? type : refreshTokenOrType) as UserType;
     localStorage.setItem('access_token', token);
     localStorage.removeItem('refresh_token');
@@ -27,29 +39,26 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     refreshUser();
   };
 
-  const logout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
-    localStorage.removeItem('user_type');
-    // Dữ liệu theo phiên của người dùng trước, không để lọt sang tài khoản khác trên máy dùng chung.
-    localStorage.removeItem('supervisor_selected_batch_id');
-    setUser(null);
-    setUserType(null);
-    apiService.logout();
-  };
+  const logout = useCallback(() => {
+    if (loggingOutRef.current) return;
+    loggingOutRef.current = true;
+    clearClientSession();
+    void apiService.logout().finally(() => {
+      loggingOutRef.current = false;
+    });
+  }, [clearClientSession]);
 
-  const refreshUser = async () => {
+  const refreshUser = useCallback(async () => {
     try {
       const type = localStorage.getItem('user_type') as UserType;
       const token = localStorage.getItem('access_token');
       if (!type || !token || !['student', 'supervisor', 'committee_member', 'external_examiner'].includes(type)) {
         if (type || token) {
-          localStorage.removeItem('user_type');
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('refresh_token');
+          clearClientSession();
+        } else {
+          setUser(null);
+          setUserType(null);
         }
-        setUser(null);
-        setUserType(null);
         setLoading(false);
         return;
       }
@@ -77,15 +86,24 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setUser(userData);
     } catch (error) {
       console.error('Failed to fetch user:', error);
-      logout();
+      clearClientSession();
     } finally {
       setLoading(false);
     }
-  };
+  }, [clearClientSession]);
 
   useEffect(() => {
     refreshUser();
-  }, []);
+  }, [refreshUser]);
+
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      clearClientSession();
+      setLoading(false);
+    };
+    window.addEventListener('auth:session-expired', handleSessionExpired);
+    return () => window.removeEventListener('auth:session-expired', handleSessionExpired);
+  }, [clearClientSession]);
 
   return (
     <AuthContext.Provider value={{ user, userType, loading, login, logout, refreshUser }}>
@@ -93,6 +111,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     </AuthContext.Provider>
   );
 };
+
+export const useOptionalAuth = () => useContext(AuthContext);
 
 export const useAuth = () => {
   const context = useContext(AuthContext);

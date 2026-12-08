@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { apiService } from '../../services/api';
 import type { LecturerWorkloadItem, SubmissionVersion } from '../../services/api';
 import { notify, notifyError } from '../../utils/notify';
+import { safeExternalUrl } from '../../utils/safeUrl';
 
 const KIND_LABELS: Record<string, string> = {
   OUTLINE: 'Đề cương',
@@ -187,7 +188,7 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
                     {/* Download link */}
                     {v.file_url && (
                       <a
-                        href={v.file_url}
+                        href={safeExternalUrl(v.file_url)}
                         className="utc-btn text-[11px] py-1 px-2"
                         onClick={(event) => {
                           event.preventDefault();

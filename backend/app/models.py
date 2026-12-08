@@ -726,7 +726,7 @@ class GraduationProject(models.Model):
     @property
     def reviewer_verdict(self):
         if self.reviewer_score is not None:
-            return "APPROVED" if self.reviewer_score >= 5.0 else "REJECTED"
+            return "APPROVED" if self.reviewer_score >= 4.0 else "REJECTED"
         return "PENDING"
 
     def get_reviewer_verdict_display(self):

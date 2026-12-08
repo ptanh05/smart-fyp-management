@@ -22,10 +22,13 @@ export default defineConfig(({ mode }) => {
     wsUrl = wsUrl.replace('smart-fyp-main-backend.onrender.com', 'smart-fyp-management.onrender.com')
   }
 
+  const defaultApiUrl = mode === 'development' ? '/app' : 'https://smart-fyp-management.onrender.com/app'
+  const defaultWsUrl = mode === 'development' ? '/ws' : 'wss://smart-fyp-management.onrender.com/ws'
+
   return {
     define: {
-      'import.meta.env.VITE_API_BASE_URL': JSON.stringify(apiUrl || 'https://smart-fyp-management.onrender.com/app'),
-      'import.meta.env.VITE_WS_URL': JSON.stringify(wsUrl || 'wss://smart-fyp-management.onrender.com/ws'),
+      'import.meta.env.VITE_API_BASE_URL': JSON.stringify(apiUrl || defaultApiUrl),
+      'import.meta.env.VITE_WS_URL': JSON.stringify(wsUrl || defaultWsUrl),
     },
     plugins: [react(), tailwindcss()],
     build: {

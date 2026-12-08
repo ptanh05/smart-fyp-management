@@ -28,7 +28,7 @@ export const LecturerWorkspaceTab: React.FC = () => {
 
   return (
     <div className="space-y-3">
-      <div className="utc-card p-3 flex items-center gap-2 text-sm bg-blue-50 border border-blue-100">
+      <div className="utc-card p-3 flex flex-wrap items-center gap-2 text-sm bg-blue-50 border border-blue-100">
         <span className="font-semibold text-blue-800">Không gian làm việc GV</span>
         <span className="text-blue-500">•</span>
         <button

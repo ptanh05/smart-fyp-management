@@ -5,6 +5,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { apiService, API_BASE_URL } from '../services/api';
 import { useTranslation } from 'react-i18next';
+import { useModalGuard } from '../utils/modalHooks';
 import './LoginPage.css';
 import utcLogo from '../asset/images/utc_logo.webp';
 
@@ -48,12 +49,21 @@ const LoginPage: React.FC = () => {
 
   // UTC Single Sign-On (Google OAuth2) States
   const [showSsoModal, setShowSsoModal] = useState(false);
+
+  const ssoModalGuard = useModalGuard({
+    isOpen: showSsoModal,
+    onClose: () => setShowSsoModal(false),
+  });
   const [ssoEmailInput, setSsoEmailInput] = useState('');
   const [ssoLoading, setSsoLoading] = useState(false);
   const [ssoError, setSsoError] = useState('');
 
   // Forgot Password 2-Step Modal States
   const [showForgotModal, setShowForgotModal] = useState(false);
+  const forgotModalGuard = useModalGuard({
+    isOpen: showForgotModal,
+    onClose: () => setShowForgotModal(false),
+  });
   const [forgotStep, setForgotStep] = useState<'request' | 'confirm'>('request');
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotCode, setForgotCode] = useState('');
@@ -720,12 +730,22 @@ const LoginPage: React.FC = () => {
 
       {/* UTC Google / Email Single Sign-On Modal */}
       {showSsoModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-blue-500/30 rounded-2xl max-w-md w-full p-6 text-slate-100 shadow-2xl relative animate-in fade-in zoom-in-95 duration-200">
+        <div
+          className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[1200] flex items-center justify-center p-4"
+          onClick={ssoModalGuard.handleOverlayClick}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Đăng nhập UTC SSO"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-blue-500/30 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 text-slate-100 shadow-2xl relative animate-fadeIn"
+          >
             {/* Close Button */}
             <button
               type="button"
-              onClick={() => setShowSsoModal(false)}
+              onClick={ssoModalGuard.requestClose}
+              aria-label="Đóng hộp thoại đăng nhập UTC SSO"
               className="absolute top-4 right-4 text-slate-400 hover:text-white w-8 h-8 rounded-full bg-slate-800/60 hover:bg-slate-800 flex items-center justify-center transition"
             >
               ✕
@@ -751,41 +771,43 @@ const LoginPage: React.FC = () => {
               </div>
             )}
 
-            {/* Quick 1-Click UTC Demo Accounts */}
-            <div className="mb-4 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-2">
-                ⚡ Chọn nhanh tài khoản UTC mẫu để kiểm thử:
-              </span>
-              <div className="grid grid-cols-1 gap-1.5">
-                <button
-                  type="button"
-                  disabled={ssoLoading}
-                  onClick={() => handleGoogleSsoLogin('201200001@utc.edu.vn')}
-                  className="text-left px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-blue-600/30 text-xs text-slate-200 hover:text-white border border-slate-700/60 hover:border-blue-500/50 flex items-center justify-between transition"
-                >
-                  <span>👨‍🎓 <strong>201200001@utc.edu.vn</strong> (SV An)</span>
-                  <span className="text-[10px] text-emerald-400 font-semibold">1-Click</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={ssoLoading}
-                  onClick={() => handleGoogleSsoLogin('thangvb@utc.edu.vn')}
-                  className="text-left px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-blue-600/30 text-xs text-slate-200 hover:text-white border border-slate-700/60 hover:border-blue-500/50 flex items-center justify-between transition"
-                >
-                  <span>👨‍🏫 <strong>thangvb@utc.edu.vn</strong> (TS. Thắng)</span>
-                  <span className="text-[10px] text-blue-400 font-semibold">1-Click</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={ssoLoading}
-                  onClick={() => handleGoogleSsoLogin('hadt@utc.edu.vn')}
-                  className="text-left px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-blue-600/30 text-xs text-slate-200 hover:text-white border border-slate-700/60 hover:border-blue-500/50 flex items-center justify-between transition"
-                >
-                  <span>🏛️ <strong>hadt@utc.edu.vn</strong> (PGS.TS. Hà - HĐ)</span>
-                  <span className="text-[10px] text-purple-400 font-semibold">1-Click</span>
-                </button>
+            {/* Quick 1-Click UTC Demo Accounts (Dev / Demo only) */}
+            {(import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_SSO === 'true') && (
+              <div className="mb-4 bg-slate-950/60 p-3 rounded-xl border border-slate-800">
+                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-2">
+                  ⚡ Chọn nhanh tài khoản UTC mẫu để kiểm thử:
+                </span>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={ssoLoading}
+                    onClick={() => handleGoogleSsoLogin('201200001@utc.edu.vn')}
+                    className="text-left px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-blue-600/30 text-xs text-slate-200 hover:text-white border border-slate-700/60 hover:border-blue-500/50 flex items-center justify-between transition"
+                  >
+                    <span>👨‍🎓 <strong>201200001@utc.edu.vn</strong> (SV An)</span>
+                    <span className="text-[10px] text-emerald-400 font-semibold">1-Click</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={ssoLoading}
+                    onClick={() => handleGoogleSsoLogin('thangvb@utc.edu.vn')}
+                    className="text-left px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-blue-600/30 text-xs text-slate-200 hover:text-white border border-slate-700/60 hover:border-blue-500/50 flex items-center justify-between transition"
+                  >
+                    <span>👨‍🏫 <strong>thangvb@utc.edu.vn</strong> (TS. Thắng)</span>
+                    <span className="text-[10px] text-blue-400 font-semibold">1-Click</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={ssoLoading}
+                    onClick={() => handleGoogleSsoLogin('hadt@utc.edu.vn')}
+                    className="text-left px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-blue-600/30 text-xs text-slate-200 hover:text-white border border-slate-700/60 hover:border-blue-500/50 flex items-center justify-between transition"
+                  >
+                    <span>🏛️ <strong>hadt@utc.edu.vn</strong> (PGS.TS. Hà - HĐ)</span>
+                    <span className="text-[10px] text-purple-400 font-semibold">1-Click</span>
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Custom UTC Email Input */}
             <div className="mb-4">
@@ -832,11 +854,21 @@ const LoginPage: React.FC = () => {
 
       {/* Self-Service Forgot Password 2-Step Modal */}
       {showForgotModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-blue-500/30 rounded-2xl max-w-md w-full p-6 text-slate-100 shadow-2xl relative">
+        <div
+          className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[1200] flex items-center justify-center p-4"
+          onClick={forgotModalGuard.handleOverlayClick}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Khôi phục mật khẩu UTC"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-blue-500/30 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 text-slate-100 shadow-2xl relative"
+          >
             <button
               type="button"
-              onClick={() => setShowForgotModal(false)}
+              onClick={forgotModalGuard.requestClose}
+              aria-label="Đóng hộp thoại khôi phục mật khẩu"
               className="absolute top-4 right-4 text-slate-400 hover:text-white w-8 h-8 rounded-full bg-slate-800/60 hover:bg-slate-800 flex items-center justify-center transition"
             >
               ✕

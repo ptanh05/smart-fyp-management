@@ -162,8 +162,8 @@ def seed_default_milestones_for_batch(batch, replace=False):
             return []
         existing_qs.delete()
 
-    base_date = getattr(batch, "start_date", None) or timezone.localdate()
-    tz = timezone.get_current_timezone()
+    base_date = _coerce_date(getattr(batch, "start_date", None)) or vietnam_local_date()
+    tz = BUSINESS_TIME_ZONE
     offsets = compute_scaled_stage_offsets(batch)
     created = []
     for idx, ((stage_num, title, _s_off, _e_off, desc), (s_off, e_off)) in enumerate(
@@ -201,8 +201,8 @@ def ensure_stage_milestone_exists(batch, stage_number):
     if BatchMilestone.objects.filter(batch=batch, stage_number=stage_number, is_active=True).exists():
         return []
 
-    base_date = getattr(batch, "start_date", None) or timezone.localdate()
-    tz = timezone.get_current_timezone()
+    base_date = _coerce_date(getattr(batch, "start_date", None)) or vietnam_local_date()
+    tz = BUSINESS_TIME_ZONE
     offsets = compute_scaled_stage_offsets(batch)
     for (s_num, title, _s, _e, desc), (s_off, e_off) in zip(DEFAULT_STAGE_MILESTONES, offsets):
         if s_num == stage_number:
@@ -369,48 +369,51 @@ def compute_batch_progress(batch):
     )
 
     total_preferences = StudentPreference.objects.filter(batch_id=batch_id).count()
-    total_projects = GraduationProject.objects.filter(batch_id=batch_id).count()
+    total_projects = GraduationProject.objects.filter(batch_id=batch_id, student__isnull=False).count()
     assigned_projects = GraduationProject.objects.filter(
-        batch_id=batch_id, supervisor__isnull=False
+        batch_id=batch_id, student__isnull=False, supervisor__isnull=False
     ).count()
 
-    total_outlines = GraduationProject.objects.filter(batch_id=batch_id).count()
+    total_outlines = GraduationProject.objects.filter(batch_id=batch_id, student__isnull=False).count()
     approved_outlines = GraduationProject.objects.filter(
-        batch_id=batch_id, topic_review_status="APPROVED"
+        batch_id=batch_id, student__isnull=False, topic_review_status="APPROVED"
     ).count()
 
-    total_tasks = SupervisionTask.objects.filter(project__batch_id=batch_id).count()
+    total_tasks = SupervisionTask.objects.filter(project__batch_id=batch_id, project__student__isnull=False).count()
     completed_tasks = SupervisionTask.objects.filter(
-        project__batch_id=batch_id, is_completed=True
+        project__batch_id=batch_id, project__student__isnull=False, is_completed=True
     ).count()
 
-    total_weekly = WeeklyProgressReport.objects.filter(project__batch_id=batch_id).count()
+    total_weekly = WeeklyProgressReport.objects.filter(project__batch_id=batch_id, project__student__isnull=False).count()
     reviewed_weekly = WeeklyProgressReport.objects.filter(
-        project__batch_id=batch_id
+        project__batch_id=batch_id, project__student__isnull=False
     ).exclude(supervisor_rating="PENDING").count()
     if SubmissionVersion._meta.db_table in connection.introspection.table_names():
         projects_with_draft = SubmissionVersion.objects.filter(
-            project__batch_id=batch_id, kind="REPORT", supervisor_review_status="APPROVED"
+            project__batch_id=batch_id,
+            project__student__isnull=False,
+            kind="REPORT",
+            supervisor_review_status="APPROVED",
         ).values("project_id").distinct().count()
     else:
         # Một số môi trường test/triển khai cũ chưa có bảng feature extension.
         projects_with_draft = 0
 
     defense_ready = GraduationProject.objects.filter(
-        batch_id=batch_id, is_eligible_for_defense=True
+        batch_id=batch_id, student__isnull=False, is_eligible_for_defense=True
     ).count()
 
     eligible_projects = GraduationProject.objects.filter(
-        batch_id=batch_id, initial_eligibility__in=["ELIGIBLE", "FORCE_APPROVED"]
+        batch_id=batch_id, student__isnull=False, initial_eligibility__in=["ELIGIBLE", "FORCE_APPROVED"]
     ).count()
 
     total_councils = DefenseCouncil.objects.filter(batch_id=batch_id).count()
-    scheduled_slots = DefenseCouncil.objects.filter(
-        batch_id=batch_id, schedule_slots__isnull=False
-    ).distinct().count()
+    scheduled_slots = GraduationProject.objects.filter(
+        batch_id=batch_id, student__isnull=False, schedule_slot__isnull=False
+    ).count()
 
     finalized_grades = FinalGradeSummary.objects.filter(
-        project__batch_id=batch_id, is_finalized=True
+        project__batch_id=batch_id, project__student__isnull=False, is_finalized=True
     ).count()
 
     # ------------------------------------------------------------------
@@ -605,7 +608,7 @@ def compute_batch_progress(batch):
         from app.models import BatchMilestone
 
         now = timezone.now()
-        today = timezone.localdate()
+        today = vietnam_local_date(now)
         ms_qs = list(
             BatchMilestone.objects.filter(batch=batch, is_active=True).order_by("order_index", "start_date", "id")
         )

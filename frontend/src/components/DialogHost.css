@@ -1,70 +1,163 @@
 .app-dialog-overlay {
   position: fixed;
   inset: 0;
-  z-index: 10000;
+  z-index: 19000;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: var(--modal-overlay, rgba(0, 0, 0, 0.5));
-  animation: app-dialog-fade 0.15s ease-out;
+  background: var(--modal-overlay, rgba(15, 23, 42, 0.55));
+  backdrop-filter: blur(4px);
+  animation: app-dialog-fade 0.16s ease-out;
 }
 .app-dialog {
   width: 100%;
-  max-width: 440px;
+  max-width: 480px;
   background: var(--bg-secondary, #fff);
-  color: var(--text-primary, #333);
-  border: 1px solid var(--border-color, #e0e0e0);
-  border-radius: 12px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
-  padding: 20px 22px 18px;
-  animation: app-dialog-pop 0.15s ease-out;
+  color: var(--text-primary, #0f172a);
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 16px;
+  box-shadow: 0 24px 60px -12px rgba(15, 23, 42, 0.35);
+  overflow: hidden;
+  animation: app-dialog-pop 0.16s ease-out;
 }
 /* Hộp thoại nhận focus (tabIndex=-1) khi click vào phần chữ, không cần viền focus */
 .app-dialog:focus { outline: none; }
-.app-dialog-title { margin: 0 0 10px; font-size: 1.08rem; font-weight: 700; }
+.app-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 20px 22px 16px;
+  background: linear-gradient(135deg, #f8fafc 0%, #ffffff 100%);
+  border-bottom: 1px solid var(--border-color, #e2e8f0);
+}
+.app-dialog-icon-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.app-dialog-icon-badge svg { width: 20px; height: 20px; }
+.app-dialog-icon-badge.is-primary { background: #dbeafe; color: #1d4ed8; }
+.app-dialog-icon-badge.is-prompt { background: #e0f2fe; color: #0369a1; }
+.app-dialog-icon-badge.is-danger { background: #fee2e2; color: #dc2626; }
+.app-dialog-header-text { flex: 1; min-width: 0; }
+.app-dialog-title { margin: 0 0 6px; font-size: 1.05rem; font-weight: 700; line-height: 1.35; }
 .app-dialog-message {
-  margin: 0 0 16px;
+  margin: 0;
   white-space: pre-line;
   line-height: 1.5;
-  color: var(--text-secondary, #555);
-  font-size: 0.95rem;
+  color: var(--text-secondary, #475569);
+  font-size: 0.92rem;
 }
+.app-dialog-form {
+  padding: 16px 22px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.app-dialog-context-note {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #475569;
+  font-size: 0.83rem;
+  line-height: 1.45;
+  white-space: pre-line;
+}
+.app-dialog-field { display: flex; flex-direction: column; gap: 6px; }
+.app-dialog-label { font-size: 0.85rem; font-weight: 600; color: var(--text-primary, #1e293b); }
+.app-dialog-required { color: #ef4444; margin-left: 3px; }
 .app-dialog-input {
   width: 100%;
   box-sizing: border-box;
-  margin-bottom: 16px;
   padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border-color, #ccc);
+  border-radius: 9px;
+  border: 1px solid var(--border-color, #cbd5e1);
   background: var(--bg-primary, #fff);
-  color: var(--text-primary, #333);
+  color: var(--text-primary, #0f172a);
   font: inherit;
+  font-size: 0.92rem;
   resize: vertical;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
-.app-dialog-input:focus { outline: 2px solid var(--primary-color, #007bff); outline-offset: 1px; }
+.app-dialog-input:focus {
+  outline: none;
+  border-color: var(--primary-color, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+.app-dialog-input.has-error { border-color: #ef4444; }
+.app-dialog-field-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+.app-dialog-hint { color: #64748b; }
+.app-dialog-error { color: #dc2626; font-weight: 600; }
+.app-dialog-counter { color: #64748b; margin-left: auto; }
 .app-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
 .app-dialog-btn {
-  min-width: 90px;
-  padding: 9px 16px;
-  border-radius: 8px;
+  min-width: 96px;
+  padding: 9px 18px;
+  border-radius: 9px;
   border: 1px solid transparent;
   font-weight: 600;
   cursor: pointer;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
+  transition: all 0.15s;
 }
 .app-dialog-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.app-dialog-btn:focus-visible { outline: 2px solid var(--primary-color, #007bff); outline-offset: 2px; }
+.app-dialog-btn:focus-visible { outline: 2px solid var(--primary-color, #2563eb); outline-offset: 2px; }
 .app-dialog-btn-cancel {
   background: transparent;
-  color: var(--text-primary, #333);
-  border-color: var(--border-color, #ccc);
+  color: var(--text-primary, #334155);
+  border-color: var(--border-color, #cbd5e1);
 }
-.app-dialog-btn-cancel:hover { background: var(--bg-hover, #f0f0f0); }
-.app-dialog-btn-primary { background: var(--primary-color, #007bff); color: #fff; }
-.app-dialog-btn-primary:hover:not(:disabled) { background: var(--primary-hover, #0056b3); }
-.app-dialog-btn-danger { background: var(--danger-color, #dc3545); color: #fff; }
-.app-dialog-btn-danger:hover:not(:disabled) { background: var(--danger-hover, #c82333); }
+.app-dialog-btn-cancel:hover { background: var(--bg-hover, #f1f5f9); }
+.app-dialog-btn-primary { background: var(--primary-color, #2563eb); color: #fff; }
+.app-dialog-btn-primary:hover:not(:disabled) { background: var(--primary-hover, #1d4ed8); }
+.app-dialog-btn-danger { background: var(--danger-color, #dc2626); color: #fff; }
+.app-dialog-btn-danger:hover:not(:disabled) { background: var(--danger-hover, #b91c1c); }
+[data-theme="dark"] .app-dialog,
+.dark .app-dialog {
+  background: #1e293b;
+  color: #f8fafc;
+  border-color: #334155;
+}
+[data-theme="dark"] .app-dialog-header,
+.dark .app-dialog-header {
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  border-color: #334155;
+}
+[data-theme="dark"] .app-dialog-message,
+.dark .app-dialog-message { color: #cbd5e1; }
+[data-theme="dark"] .app-dialog-context-note,
+.dark .app-dialog-context-note {
+  background: #0f172a;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+[data-theme="dark"] .app-dialog-label,
+.dark .app-dialog-label { color: #e2e8f0; }
+[data-theme="dark"] .app-dialog-input,
+.dark .app-dialog-input {
+  background: #0f172a;
+  color: #f8fafc;
+  border-color: #475569;
+}
+[data-theme="dark"] .app-dialog-btn-cancel,
+.dark .app-dialog-btn-cancel {
+  color: #e2e8f0;
+  border-color: #475569;
+}
+[data-theme="dark"] .app-dialog-btn-cancel:hover,
+.dark .app-dialog-btn-cancel:hover { background: rgba(255, 255, 255, 0.08); }
 @keyframes app-dialog-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes app-dialog-pop { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
 @media (max-width: 480px) {

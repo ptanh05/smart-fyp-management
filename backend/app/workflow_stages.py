@@ -30,7 +30,7 @@ Tiến độ thực tế của đồ án (P) lấy từ dữ liệu đồ án:
                                                    xét ĐK chuyển đợt sang PHASE_4)
     - GĐ5 (task board) chỉ mở khi Khoa chuyển đợt sang PHASE_5_IN_PROGRESS
       (sàn của đợt), không tự mở theo dữ liệu đồ án.
-    - GVHD xác nhận hoàn thành thực hiện       -> 6 (DEFENSE_READY, DEFENDING,
+    - GVHD xác nhận hoàn thành thực hiện       -> 6 (DEFENSE_READY, WAITING, DEFENDING,
                                                    DEFENDED, PASSED, FAILED)
 
 Giai đoạn hiện tại = min(max(P, B), trần)
@@ -51,7 +51,7 @@ Trạng thái từng giai đoạn: completed | active | locked
     locked:    giai đoạn tương lai, không truy cập được (kèm `reason`)
 """
 
-CONTRACT_VERSION = "2026-11-24.1"
+CONTRACT_VERSION = "2026-12-07.1"
 
 TOTAL_STAGES = 6
 
@@ -93,7 +93,7 @@ OUTLINE_STAGE_STATUSES = frozenset({
 })
 WEEKLY_STAGE_STATUSES = frozenset({"OUTLINE_APPROVED"})
 EXECUTION_STAGE_STATUSES = frozenset({"IN_PROGRESS"})
-DEFENSE_STAGE_STATUSES = frozenset({"DEFENSE_READY", "DEFENDING", "DEFENDED"})
+DEFENSE_STAGE_STATUSES = frozenset({"DEFENSE_READY", "WAITING", "DEFENDING", "DEFENDED"})
 FINISHED_STATUSES = frozenset({"PASSED", "FAILED"})
 DEFERRED_STATUSES = frozenset({"DEFERRED"})
 DISQUALIFIED_STATUSES = frozenset({"DISQUALIFIED"})

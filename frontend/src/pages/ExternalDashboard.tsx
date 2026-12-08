@@ -1,6 +1,7 @@
-import { notify, notifyError } from '../utils/notify';
+import { notify, notifyError, getErrorMessage } from '../utils/notify';
 import { formatFullName } from '../utils/nameHelper';
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import { apiService } from '../services/api';
 import type { 
@@ -9,13 +10,16 @@ import type {
   ExternalGroupAssignment
 } from '../types';
 import Navbar from '../components/Navbar';
+import ExternalScheduleView from '../components/ExternalScheduleView';
 import { SkeletonProfile, SkeletonCardGrid } from '../components/SkeletonLoader';
 import './Dashboard.css';
 import './ExternalDashboard.css';
 
 const ExternalDashboard: React.FC = () => {
+  const { t } = useTranslation();
   const { logout } = useAuth();
   const [dashboardData, setDashboardData] = useState<ExternalDashboardData | null>(null);
+  const [externalGroups, setExternalGroups] = useState<ExternalGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'overview' | 'groups' | 'evaluations' | 'schedule'>('overview');
   const [selectedGroup, setSelectedGroup] = useState<ExternalGroup | null>(null);
@@ -32,11 +36,15 @@ const ExternalDashboard: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
-      const data = await apiService.getExternalDashboard();
+      const [data, groupsRes] = await Promise.all([
+        apiService.getExternalDashboard(),
+        apiService.getExternalGroups().catch(() => ({ results: [] as ExternalGroup[] })),
+      ]);
       setDashboardData(data);
+      setExternalGroups(Array.isArray(groupsRes?.results) ? groupsRes.results : []);
     } catch (error: any) {
       console.error('Failed to load dashboard:', error);
-      setError(error.response?.data?.detail || 'Failed to load dashboard');
+      setError(getErrorMessage(error, t('external.loadError', 'Không thể tải dữ liệu bảng điều khiển.')));
     } finally {
       setLoading(false);
     }
@@ -96,10 +104,10 @@ const ExternalDashboard: React.FC = () => {
         <Navbar user={null} onLogout={logout} />
         <div className="dashboard-content">
           <div className="card error-card">
-            <h2>Error Loading Dashboard</h2>
-            <p>{error || 'Failed to load your profile. Please try again.'}</p>
+            <h2>{t('external.errorTitle', 'Lỗi tải Bảng điều khiển')}</h2>
+            <p>{error || t('external.loadProfileFailed', 'Không thể tải thông tin hồ sơ. Vui lòng thử lại.')}</p>
             <button className="btn btn-primary" onClick={loadDashboard}>
-              Retry
+              {t('common.retry', 'Thử lại')}
             </button>
           </div>
         </div>
@@ -107,7 +115,15 @@ const ExternalDashboard: React.FC = () => {
     );
   }
 
-  const { profile, statistics, upcoming_evaluations, recent_evaluations } = dashboardData;
+  const profile = dashboardData.profile;
+  const statistics = dashboardData.statistics ?? {
+    total_groups: 0,
+    total_students: 0,
+    completed_evaluations: 0,
+    pending_evaluations: 0,
+  };
+  const upcoming_evaluations = dashboardData.upcoming_evaluations ?? [];
+  const recent_evaluations = dashboardData.recent_evaluations ?? [];
 
   return (
     <div className="dashboard">
@@ -171,25 +187,25 @@ const ExternalDashboard: React.FC = () => {
             className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
             onClick={() => { setActiveTab('overview'); setSelectedGroup(null); }}
           >
-            Overview
+            {t('external.tabs.overview', 'Tổng quan')}
           </button>
           <button
             className={`tab-btn ${activeTab === 'groups' ? 'active' : ''}`}
             onClick={() => { setActiveTab('groups'); setSelectedAssignment(null); }}
           >
-            My Groups ({statistics.total_groups})
+            {t('external.tabs.groups', 'Nhóm phản biện')} ({externalGroups.length || statistics.total_groups || 0})
           </button>
           <button
             className={`tab-btn ${activeTab === 'evaluations' ? 'active' : ''}`}
             onClick={() => setActiveTab('evaluations')}
           >
-            Evaluations
+            {t('external.tabs.evaluations', 'Chấm điểm')}
           </button>
           <button
             className={`tab-btn ${activeTab === 'schedule' ? 'active' : ''}`}
             onClick={() => setActiveTab('schedule')}
           >
-            Schedule
+            {t('external.tabs.schedule', 'Lịch trình')}
           </button>
         </div>
 
@@ -238,22 +254,22 @@ const ExternalDashboard: React.FC = () => {
 
               {/* Recent Evaluations */}
               <div className="card">
-                <h3>Recent Evaluations</h3>
+                <h3>{t('external.recentEvaluations', 'Đánh giá gần đây')}</h3>
                 {recent_evaluations.length === 0 ? (
-                  <p className="empty-state">No evaluations completed yet</p>
+                  <p className="empty-state">{t('external.noRecentEvaluations', 'Chưa có đánh giá nào hoàn thành.')}</p>
                 ) : (
                   <div className="recent-list">
                     {recent_evaluations.slice(0, 5).map(evaluation => (
                       <div key={evaluation.id} className="recent-item">
                         <div className="recent-info">
-                          <span className="grade-badge grade-{evaluation.grade?.replace('+', 'plus')}">
-                            {evaluation.grade}
+                          <span className={`grade-badge grade-${(evaluation.grade || '').replace('+', 'plus')}`}>
+                            {evaluation.grade || '—'}
                           </span>
-                          <span className="marks">{Math.round(evaluation.total_marks)}/100</span>
+                          <span className="marks">{Math.round(evaluation.total_marks ?? 0)}/100</span>
                         </div>
                         <span className="date">
                           {evaluation.evaluated_at 
-                            ? new Date(evaluation.evaluated_at).toLocaleDateString()
+                            ? new Date(evaluation.evaluated_at).toLocaleDateString('vi-VN')
                             : 'N/A'}
                         </span>
                       </div>
@@ -376,39 +392,69 @@ const ExternalDashboard: React.FC = () => {
               </div>
             ) : (
               <div className="external-groups-grid">
-                {statistics.total_groups === 0 ? (
-                  <div className="card">
-                    <p className="empty-state">No groups assigned to you yet.</p>
-                  </div>
-                ) : (
-                  upcoming_evaluations.length > 0 ? (
-                    // Group assignments by external group
-                    [...new Map(upcoming_evaluations.map(a => [a.external_group, a])).values()].map(assignment => (
-                      <div 
-                        key={assignment.external_group} 
-                        className="card group-card clickable"
-                        onClick={() => {
-                          const group: ExternalGroup = {
+                {externalGroups.length > 0 ? (
+                  externalGroups.map((group) => (
+                    <div
+                      key={group.id}
+                      className="card group-card clickable"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleSelectGroup(group)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleSelectGroup(group);
+                        }
+                      }}
+                    >
+                      <h3>{group.name || `Nhóm #${group.id}`}</h3>
+                      <p>
+                        {group.semester ? `${t('external.semester', 'Học kỳ')}: ${group.semester}` : t('external.clickToViewStudents', 'Nhấn để xem danh sách sinh viên')}
+                      </p>
+                    </div>
+                  ))
+                ) : upcoming_evaluations.length > 0 ? (
+                  [...new Map(upcoming_evaluations.map(a => [a.external_group, a])).values()].map(assignment => (
+                    <div 
+                      key={assignment.external_group} 
+                      className="card group-card clickable"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        const group: ExternalGroup = {
+                          id: assignment.external_group,
+                          name: assignment.external_group_name || `Nhóm #${assignment.external_group}`,
+                          external_examiner: profile.id,
+                          semester: '',
+                          max_groups: 7,
+                          status: 'scheduled',
+                          created_at: ''
+                        };
+                        handleSelectGroup(group);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleSelectGroup({
                             id: assignment.external_group,
-                            name: assignment.external_group_name || `Group ${assignment.external_group}`,
+                            name: assignment.external_group_name || `Nhóm #${assignment.external_group}`,
                             external_examiner: profile.id,
                             semester: '',
                             max_groups: 7,
                             status: 'scheduled',
                             created_at: ''
-                          };
-                          handleSelectGroup(group);
-                        }}
-                      >
-                        <h3>{assignment.external_group_name || `Group ${assignment.external_group}`}</h3>
-                        <p>Click to view students</p>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="card">
-                      <p className="empty-state">No pending evaluations in your groups.</p>
+                          });
+                        }
+                      }}
+                    >
+                      <h3>{assignment.external_group_name || `Nhóm #${assignment.external_group}`}</h3>
+                      <p>{t('external.clickToViewStudents', 'Nhấn để xem danh sách sinh viên')}</p>
                     </div>
-                  )
+                  ))
+                ) : (
+                  <div className="card">
+                    <p className="empty-state">{t('external.noGroupsAssigned', 'Chưa có nhóm phản biện nào được phân công cho bạn.')}</p>
+                  </div>
                 )}
               </div>
             )}
@@ -491,12 +537,7 @@ const ExternalDashboard: React.FC = () => {
 
         {activeTab === 'schedule' && (
           <div className="tab-content">
-            <div className="card">
-              <h3>Evaluation Schedule</h3>
-              <p className="empty-state">
-                Schedule information will be displayed here once available.
-              </p>
-            </div>
+            <ExternalScheduleView userType="external_examiner" />
           </div>
         )}
       </div>

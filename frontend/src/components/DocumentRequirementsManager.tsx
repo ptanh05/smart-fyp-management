@@ -1,4 +1,4 @@
-import { confirmDialog } from '../utils/notify';
+import { confirmDialog, getErrorMessage } from '../utils/notify';
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../services/api';
 import type { DocumentRequirement, DocumentTypeValue } from '../types';
@@ -81,10 +81,7 @@ const DocumentRequirementsManager: React.FC = () => {
       setForm({ document_type: 'srs_document', title: '', deadline: '', allow_late_submission: false, semester: null });
       await load();
     } catch (err: any) {
-      const data = err.response?.data;
-      const message = data?.message || data?.detail || err.message || 'Failed to create.';
-      const detail = typeof data?.detail === 'string' && data?.message ? data.detail : null;
-      setError(detail ? `${message}: ${detail}` : message);
+      setError(getErrorMessage(err, 'Không thể tạo yêu cầu tài liệu.'));
     } finally {
       setSubmitting(false);
     }
@@ -105,10 +102,7 @@ const DocumentRequirementsManager: React.FC = () => {
       setEditForm(null);
       await load();
     } catch (err: any) {
-      const data = err.response?.data;
-      const message = data?.message || data?.detail || err.message || 'Failed to update.';
-      const detail = typeof data?.detail === 'string' && data?.message ? data.detail : null;
-      setError(detail ? `${message}: ${detail}` : message);
+      setError(getErrorMessage(err, 'Không thể cập nhật yêu cầu tài liệu.'));
     } finally {
       setSubmitting(false);
     }
@@ -122,10 +116,7 @@ const DocumentRequirementsManager: React.FC = () => {
       await apiService.deleteDocumentRequirement(id);
       await load();
     } catch (err: any) {
-      const data = err.response?.data;
-      const message = data?.message || data?.detail || err.message || 'Failed to delete.';
-      const detail = typeof data?.detail === 'string' && data?.message ? data.detail : null;
-      setError(detail ? `${message}: ${detail}` : message);
+      setError(getErrorMessage(err, 'Không thể xóa yêu cầu tài liệu.'));
     } finally {
       setSubmitting(false);
     }

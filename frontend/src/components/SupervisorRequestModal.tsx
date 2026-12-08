@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { apiService } from '../services/api';
 import type { ProjectCategory, Project } from '../types';
 import DebouncedSubmitButton from './DebouncedSubmitButton';
+import { getErrorMessage } from '../utils/notify';
 import { useModalGuard } from '../utils/modalHooks';
 import './Modal.css';
 
@@ -73,8 +74,7 @@ const SupervisorRequestModal: React.FC<SupervisorRequestModalProps> = ({
         onSuccess();
         onClose();
       } catch (err: any) {
-        const msg = err.response?.data?.message || err.message || 'Failed to send request.';
-        setError(msg);
+        setError(getErrorMessage(err, 'Không thể gửi yêu cầu hướng dẫn.'));
       } finally {
         setLoading(false);
         inFlightRef.current = false;

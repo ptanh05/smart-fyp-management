@@ -23,6 +23,7 @@ interface RubricCriterion {
   name: string;
   description: string;
   max_score: number;
+  weight?: number | null;
   order: number;
 }
 
@@ -43,6 +44,7 @@ interface ExistingScore {
   criterion_scores: Record<string, number>;
   criterion_comments?: Record<string, string>;
   total_10: number;
+  status?: string;
   comment: string;
   updated_at: string;
 }
@@ -67,46 +69,52 @@ export const RubricGradingUI: React.FC<RubricGradingUIProps> = ({ project, onBac
   const [criterionComments, setCriterionComments] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [submittedLocked, setSubmittedLocked] = useState(false);
 
   const selectedRubric = rubrics.find((r) => r.id === selectedRubricId) ?? null;
 
-  // Computed total out of 10
+  // Computed total out of 10 (khớp compute_rubric_total của backend)
   const computedTotal = (() => {
     if (!selectedRubric) return null;
-    let totalWeighted = 0;
-    let totalMax = 0;
+    let weightedSum = 0;
+    let totalWeight = 0;
     for (const c of selectedRubric.criteria) {
       const raw = parseFloat(criterionScores[c.id] ?? '');
-      const score = isNaN(raw) ? 0 : Math.min(raw, c.max_score);
-      totalWeighted += score;
-      totalMax += c.max_score;
+      const score = isNaN(raw) ? 0 : Math.max(0, Math.min(raw, c.max_score));
+      const w = c.weight != null ? c.weight : c.max_score;
+      weightedSum += c.max_score ? (score / c.max_score) * w : 0;
+      totalWeight += w;
     }
-    if (totalMax === 0) return 0;
-    return (totalWeighted / totalMax) * 10;
+    if (totalWeight === 0) return 0;
+    return (weightedSum / totalWeight) * 10;
   })();
 
   // The existing score for the selected rubric
   const existingForRubric = existingScores.find((s) => s.rubric_id === selectedRubricId) ?? null;
 
-  // Locked if already submitted (backend has no explicit draft flag in current impl;
-  // treat my_rubric_status === 'SUBMITTED' as locked for the whole project)
-  const isLocked = project.my_rubric_status === 'SUBMITTED';
+  const isLocked =
+    project.my_rubric_status === 'SUBMITTED' ||
+    existingForRubric?.status === 'SUBMITTED' ||
+    submittedLocked;
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      // Load rubrics for each role the lecturer holds on this project
+      const roleResults = await Promise.all(
+        project.roles.map((role) =>
+          apiService.getRubrics({ role }).catch(() => [] as Rubric[])
+        )
+      );
       const allRubrics: Rubric[] = [];
-      for (const role of project.roles) {
-        try {
-          const data = await apiService.getRubrics({ evaluator_role: role });
-          allRubrics.push(...data.filter((r: Rubric) => !allRubrics.some((ar) => ar.id === r.id)));
-        } catch {
-          // ignore per-role failures
+      for (const data of roleResults) {
+        for (const r of data) {
+          if (!allRubrics.some((ar) => ar.id === r.id)) {
+            allRubrics.push(r);
+          }
         }
       }
       setRubrics(allRubrics);
-      if (allRubrics.length > 0) setSelectedRubricId(allRubrics[0].id);
+      if (allRubrics.length > 0) setSelectedRubricId((prev) => prev ?? allRubrics[0].id);
 
       // Load existing scores
       try {
@@ -203,6 +211,9 @@ export const RubricGradingUI: React.FC<RubricGradingUIProps> = ({ project, onBac
         is_draft: isDraft,
       });
       notify.success(isDraft ? 'Đã lưu nháp phiếu chấm.' : 'Đã xác nhận phiếu chấm.');
+      if (!isDraft) {
+        setSubmittedLocked(true);
+      }
       await loadData();
     } catch (err) {
       notifyError(isDraft ? 'Lưu nháp thất bại' : 'Xác nhận điểm thất bại', err);

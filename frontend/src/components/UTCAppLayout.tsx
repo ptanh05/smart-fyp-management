@@ -1,6 +1,6 @@
 import { notify } from '../utils/notify';
 import { useReplayAnimation } from '../utils/motion';
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import utcLogo from '../asset/images/utc_logo.webp';
 import type { Student, Supervisor, CommitteeMember, UserType } from '../types';
@@ -67,6 +67,34 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
   });
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!userDropdownOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserDropdownOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setUserDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [userDropdownOpen]);
+
+  const handleKeyActivate = (action: () => void) => (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      action();
+    }
+  };
   const [newsModalOpen, setNewsModalOpen] = useState(false);
   const [selectedNewsArticle, setSelectedNewsArticle] = useState<UTCNewsItem | null>(null);
   const [newsPortalCategory, setNewsPortalCategory] = useState<'all' | 'school' | 'training' | 'recruitment'>('all');
@@ -75,23 +103,23 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
   const [batchProgress, setBatchProgress] = useState<BatchProgressData | null>(null);
   const [batchProgressLoading, setBatchProgressLoading] = useState<boolean>(true);
 
-  const fetchBatchProgress = async () => {
+  const fetchBatchProgress = async (background = false) => {
     try {
-      setBatchProgressLoading(true);
+      if (!background) setBatchProgressLoading(true);
       const data = await apiService.getBatchProgress(selectedBatchId);
       setBatchProgress(data);
     } catch (err) {
       console.error('Failed to load batch progress:', err);
-      setBatchProgress(null);
+      if (!background) setBatchProgress(null);
     } finally {
-      setBatchProgressLoading(false);
+      if (!background) setBatchProgressLoading(false);
     }
   };
 
   React.useEffect(() => {
     setBatchProgress(null);
-    fetchBatchProgress();
-    const timer = window.setInterval(fetchBatchProgress, 90000);
+    fetchBatchProgress(false);
+    const timer = window.setInterval(() => fetchBatchProgress(true), 90000);
     return () => window.clearInterval(timer);
   }, [selectedBatchId]);
 
@@ -243,7 +271,7 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
     if (!batchProgress || !['student', 'supervisor'].includes(userType)) return batchProgress;
     const useWorkflow = userType === 'student' ? studentWorkflow : null;
 
-    const stages = batchProgress.stages.map((stage) => {
+    const stages = (batchProgress.stages ?? []).map((stage) => {
       const studentStage = GRADUATION_STAGES.find((item) => item.number === stage.number);
       const relabeled = {
         ...stage,
@@ -388,7 +416,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               <div className="utc-sidebar-section-title">{tr(isEn, 'TỔNG QUAN HỆ THỐNG', 'SYSTEM OVERVIEW')}</div>
               <div
                 className={`utc-nav-item ${activeTab === 'overview' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('overview')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('overview'))}
                 title={tr(isEn, 'Tổng Quan Dashboard & Tiến Độ Học Vụ', 'Dashboard Overview & Academic Progress')}
               >
                 <span className="utc-nav-icon">📊</span>
@@ -408,17 +439,23 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
                   (st.number === 1 && (activeTab === 'project' || activeTab === 'utc_graduation'));
                 const stageLoc = getLocalizedStageText(st.number, st, isEn);
 
+                const handleStageActivate = () => {
+                  if (!isAccessible) {
+                    notify.warning(stageAccess.reason || `Bạn cần hoàn thành và được Khoa/GVHD duyệt các bước trước để mở ${st.label}!`);
+                    return;
+                  }
+                  handleNavClick(st.key);
+                };
+
                 return (
                   <div
                     key={st.key}
                     className={`utc-nav-item ${isActive ? 'active' : ''} ${!isAccessible ? 'locked' : ''}`}
-                    onClick={() => {
-                      if (!isAccessible) {
-                        notify.warning(stageAccess.reason || `Bạn cần hoàn thành và được Khoa/GVHD duyệt các bước trước để mở ${st.label}!`);
-                        return;
-                      }
-                      handleNavClick(st.key);
-                    }}
+                    role="button"
+                    tabIndex={0}
+                    aria-disabled={!isAccessible}
+                    onClick={handleStageActivate}
+                    onKeyDown={handleKeyActivate(handleStageActivate)}
                     title={
                       !isAccessible
                         ? stageAccess.reason || tr(isEn, `Chờ hoàn thành bước trước để mở ${stageLoc.label}`, `Complete previous stage to unlock ${stageLoc.label}`)
@@ -450,7 +487,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               <div className="utc-sidebar-section-title">{tr(isEn, 'TRAO ĐỔI & THẢO LUẬN', 'DISCUSSION & CHAT')}</div>
               <div
                 className={`utc-nav-item ${activeTab === 'chat' || activeTab === 'groups' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('chat')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('chat'))}
                 title={tr(isEn, 'Nhóm Đồ Án & Kênh Chat Trực Tiếp GVHD', 'Project Group & Direct Supervisor Chat')}
               >
                 <span className="utc-nav-icon">💬</span>
@@ -461,7 +501,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               <div className="utc-sidebar-section-title">{tr(isEn, 'TÀI NGUYÊN & TIỆN ÍCH', 'RESOURCES & UTILITIES')}</div>
               <div
                 className={`utc-nav-item ${activeTab === 'templates' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('templates')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('templates'))}
                 title={tr(isEn, 'Kho Biểu Mẫu Chuẩn & Quy Định ĐATN UTC', 'UTC Official Templates & Thesis Guidelines')}
               >
                 <span className="utc-nav-icon">📑</span>
@@ -475,7 +518,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               <div className="utc-sidebar-section-title">{tr(isEn, 'HỘI ĐỒNG ĐÁNH GIÁ', 'EVALUATION COMMITTEE')}</div>
               <div
                 className={`utc-nav-item ${activeTab === 'utc_live_defense' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('utc_live_defense')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('utc_live_defense'))}
                 title={tr(isEn, 'Lịch bảo vệ, phòng/ca bảo vệ và chấm điểm trực tiếp', 'Defense schedule, rooms/sessions and live grading')}
               >
                 <span className="utc-nav-icon">🏛️</span>
@@ -483,7 +529,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               </div>
               <div
                 className={`utc-nav-item ${activeTab === 'groups' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('groups')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('groups'))}
                 title={tr(isEn, 'Sinh viên và đồ án thuộc Hội đồng của bạn', 'Students and projects assigned to your committee')}
               >
                 <span className="utc-nav-icon">👥</span>
@@ -491,7 +540,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               </div>
               <div
                 className={`utc-nav-item ${activeTab === 'evaluations' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('evaluations')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('evaluations'))}
                 title={tr(isEn, 'Chấm điểm Hội đồng cho sinh viên', 'Committee grading for students')}
               >
                 <span className="utc-nav-icon">📝</span>
@@ -505,7 +557,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               <div className="utc-sidebar-section-title">{tr(isEn, 'TỔNG QUAN HỆ THỐNG', 'SYSTEM OVERVIEW')}</div>
               <div
                 className={`utc-nav-item ${activeTab === 'overview' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('overview')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('overview'))}
                 title={tr(isEn, 'Trang Chủ & Thống Kê Giảng Viên', 'Supervisor Home & Statistics')}
               >
                 <span className="utc-nav-icon">🏠</span>
@@ -531,17 +586,23 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
                   (st.number === 6 && activeTab === 'eval');
                 const stageLoc = getLocalizedStageText(st.number, st, isEn);
 
+                const handleSupervisorStageActivate = () => {
+                  if (!isAccessible) {
+                    notify.warning(`Đợt đang ở GĐ ${currentBatchStage}. Hãy hoàn thành giai đoạn trước để mở ${st.sidebarLabel}.`);
+                    return;
+                  }
+                  handleNavClick(`stage_${st.number}`);
+                };
+
                 return (
                   <div
                     key={st.number}
                     className={`utc-nav-item ${isTabActive ? 'active' : ''} ${!isAccessible ? 'locked' : ''}`}
-                    onClick={() => {
-                      if (!isAccessible) {
-                        notify.warning(`Đợt đang ở GĐ ${currentBatchStage}. Hãy hoàn thành giai đoạn trước để mở ${st.sidebarLabel}.`);
-                        return;
-                      }
-                      handleNavClick(`stage_${st.number}`);
-                    }}
+                    role="button"
+                    tabIndex={0}
+                    aria-disabled={!isAccessible}
+                    onClick={handleSupervisorStageActivate}
+                    onKeyDown={handleKeyActivate(handleSupervisorStageActivate)}
                     title={!isAccessible
                       ? tr(isEn, `Chưa mở: đợt hiện đang ở GĐ ${currentBatchStage}`, `Locked: batch is currently at Stage ${currentBatchStage}`)
                       : tr(isEn, `${stageLoc.sidebarLabel} - Hiện có ${count} sinh viên đang ở giai đoạn này`, `${stageLoc.sidebarLabel} - ${count} student(s) in this stage`)}
@@ -570,7 +631,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               <div className="utc-sidebar-section-title">{tr(isEn, 'ĐÁNH GIÁ & BẢO LƯU', 'REVIEW & DEFERRALS')}</div>
               <div
                 className={`utc-nav-item ${activeTab === 'reviewer_schedule' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('reviewer_schedule')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('reviewer_schedule'))}
                 title={tr(isEn, 'Lịch phản biện được Khoa phân công', 'Assigned peer-review schedule')}
               >
                 <span className="utc-nav-icon">🗓️</span>
@@ -578,7 +642,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               </div>
               <div
                 className={`utc-nav-item ${activeTab === 'reviewer' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('reviewer')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('reviewer'))}
                 title={tr(isEn, 'Đồ Án Phản Biện Độc Lập', 'Independent Peer Review Projects')}
               >
                 <span className="utc-nav-icon">🔍</span>
@@ -586,7 +653,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               </div>
               <div
                 className={`utc-nav-item ${activeTab === 'deferrals' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('deferrals')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('deferrals'))}
                 title={tr(isEn, 'Đơn Xin Hoãn / Bảo Lưu Đồ Án Tốt Nghiệp', 'Thesis Deferral Requests')}
               >
                 <span className="utc-nav-icon">📋</span>
@@ -597,7 +667,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               <div className="utc-sidebar-section-title">{tr(isEn, 'TRAO ĐỔI & TIỆN ÍCH', 'CHAT & UTILITIES')}</div>
               <div
                 className={`utc-nav-item ${activeTab === 'chat' || activeTab === 'groups' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('chat')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('chat'))}
                 title={tr(isEn, 'Nhóm Đồ Án & Kênh Chat Trực Tiếp Sinh Viên', 'Project Groups & Student Direct Chat')}
               >
                 <span className="utc-nav-icon">💬</span>
@@ -605,7 +678,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               </div>
               <div
                 className={`utc-nav-item ${activeTab === 'templates' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('templates')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('templates'))}
                 title={tr(isEn, 'Kho Biểu Mẫu Chuẩn & Quy Định ĐATN UTC', 'UTC Official Templates & Thesis Guidelines')}
               >
                 <span className="utc-nav-icon">📑</span>
@@ -613,7 +689,10 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               </div>
               <div
                 className={`utc-nav-item ${activeTab === 'audit' ? 'active' : ''}`}
+                role="button"
+                tabIndex={0}
                 onClick={() => handleNavClick('audit')}
+                onKeyDown={handleKeyActivate(() => handleNavClick('audit'))}
                 title={tr(isEn, 'Nhật Ký Hoạt Động & Thống Kê', 'Activity Audit Logs & Statistics')}
               >
                 <span className="utc-nav-icon">📈</span>
@@ -671,10 +750,15 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
 
             <NotificationDropdown onNavigate={handleNotificationNavigate} />
 
-            <div className="utc-user-profile-menu">
+            <div className="utc-user-profile-menu" ref={userMenuRef}>
               <div
                 className="utc-user-pill"
+                role="button"
+                tabIndex={0}
+                aria-expanded={userDropdownOpen}
+                aria-haspopup="menu"
                 onClick={() => setUserDropdownOpen(!userDropdownOpen)}
+                onKeyDown={handleKeyActivate(() => setUserDropdownOpen(!userDropdownOpen))}
               >
                 <div className="utc-user-avatar">
                   {getUserDisplayName().charAt(0).toUpperCase()}
@@ -687,15 +771,36 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
               </div>
 
               {userDropdownOpen && (
-                <div className="utc-user-dropdown">
+                <div className="utc-user-dropdown" role="menu">
                   <div className="dropdown-header">
                     <strong>{getUserDisplayName()}</strong>
                     <div className="role-sub">{getUserRoleLabel()}</div>
                   </div>
-                  <div className="dropdown-item" onClick={() => { setShowChangePassword(true); setUserDropdownOpen(false); }}>
+                  <div
+                    className="dropdown-item"
+                    role="menuitem"
+                    tabIndex={0}
+                    onClick={() => { toggleLanguage(); setUserDropdownOpen(false); }}
+                    onKeyDown={handleKeyActivate(() => { toggleLanguage(); setUserDropdownOpen(false); })}
+                  >
+                    {!isEn ? '🇻🇳 Tiếng Việt → English' : '🇬🇧 English → Tiếng Việt'}
+                  </div>
+                  <div
+                    className="dropdown-item"
+                    role="menuitem"
+                    tabIndex={0}
+                    onClick={() => { setShowChangePassword(true); setUserDropdownOpen(false); }}
+                    onKeyDown={handleKeyActivate(() => { setShowChangePassword(true); setUserDropdownOpen(false); })}
+                  >
                     🔐 {t('nav.changePassword', 'Đổi mật khẩu')}
                   </div>
-                  <div className="dropdown-item logout" onClick={() => { onLogout(); setUserDropdownOpen(false); }}>
+                  <div
+                    className="dropdown-item logout"
+                    role="menuitem"
+                    tabIndex={0}
+                    onClick={() => { onLogout(); setUserDropdownOpen(false); }}
+                    onKeyDown={handleKeyActivate(() => { onLogout(); setUserDropdownOpen(false); })}
+                  >
                     🚪 {t('nav.logout', 'Đăng xuất')}
                   </div>
                 </div>
@@ -778,37 +883,123 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
             {userType !== 'committee_member' && (
               <>
                 <section className="utc-quick-actions-grid">
-                  <div className="utc-quick-card action-blue" onClick={() => onTabChange && onTabChange('project')}>
-                    <div className="qc-icon icon-bg-blue">📘</div>
-                    <div className="qc-text">
-                      <span className="qc-tag">{tr(isEn, 'HỌC TẬP', 'ACADEMIC')}</span>
-                      <h4 className="qc-title">{tr(isEn, 'Đăng ký đồ án', 'Project Registration')}</h4>
-                    </div>
-                  </div>
+                  {userType === 'student' ? (
+                    <>
+                      <div
+                        className="utc-quick-card action-blue"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleNavClick('project')}
+                        onKeyDown={handleKeyActivate(() => handleNavClick('project'))}
+                      >
+                        <div className="qc-icon icon-bg-blue">📘</div>
+                        <div className="qc-text">
+                          <span className="qc-tag">{tr(isEn, 'HỌC TẬP', 'ACADEMIC')}</span>
+                          <h4 className="qc-title">{tr(isEn, 'Đăng ký & Thông tin đồ án', 'Project Registration')}</h4>
+                        </div>
+                      </div>
 
-                  <div className="utc-quick-card action-amber" onClick={() => handleNavClick('templates')}>
-                    <div className="qc-icon icon-bg-amber">📅</div>
-                    <div className="qc-text">
-                      <span className="qc-tag">{tr(isEn, 'LỊCH', 'SCHEDULE')}</span>
-                      <h4 className="qc-title">{tr(isEn, 'Thời khóa biểu & Tiến độ', 'Timeline & Templates')}</h4>
-                    </div>
-                  </div>
+                      <div
+                        className="utc-quick-card action-amber"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleNavClick('templates')}
+                        onKeyDown={handleKeyActivate(() => handleNavClick('templates'))}
+                      >
+                        <div className="qc-icon icon-bg-amber">📅</div>
+                        <div className="qc-text">
+                          <span className="qc-tag">{tr(isEn, 'BIỂU MẪU', 'TEMPLATES')}</span>
+                          <h4 className="qc-title">{tr(isEn, 'Biểu mẫu & Lịch trình', 'Timeline & Templates')}</h4>
+                        </div>
+                      </div>
 
-                  <div className="utc-quick-card action-green" onClick={() => onTabChange && onTabChange('documents')}>
-                    <div className="qc-icon icon-bg-green">📑</div>
-                    <div className="qc-text">
-                      <span className="qc-tag">{tr(isEn, 'TÀI LIỆU', 'DOCUMENTS')}</span>
-                      <h4 className="qc-title">{tr(isEn, 'Nộp báo cáo & Đề cương', 'Submit Outline & Reports')}</h4>
-                    </div>
-                  </div>
+                      <div
+                        className="utc-quick-card action-green"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleNavClick('outline')}
+                        onKeyDown={handleKeyActivate(() => handleNavClick('outline'))}
+                      >
+                        <div className="qc-icon icon-bg-green">📑</div>
+                        <div className="qc-text">
+                          <span className="qc-tag">{tr(isEn, 'ĐỀ CƯƠNG', 'OUTLINE')}</span>
+                          <h4 className="qc-title">{tr(isEn, 'Nộp & Xem đề cương', 'Submit Outline')}</h4>
+                        </div>
+                      </div>
 
-                  <div className="utc-quick-card action-red" onClick={() => handleNavClick('evaluations')}>
-                    <div className="qc-icon icon-bg-red">📊</div>
-                    <div className="qc-text">
-                      <span className="qc-tag">{tr(isEn, 'THÔNG TIN', 'GRADES')}</span>
-                      <h4 className="qc-title">{tr(isEn, 'Kết quả điểm & Đánh giá', 'Scores & Evaluations')}</h4>
-                    </div>
-                  </div>
+                      <div
+                        className="utc-quick-card action-red"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleNavClick('grade')}
+                        onKeyDown={handleKeyActivate(() => handleNavClick('grade'))}
+                      >
+                        <div className="qc-icon icon-bg-red">📊</div>
+                        <div className="qc-text">
+                          <span className="qc-tag">{tr(isEn, 'ĐIỂM SỐ', 'GRADES')}</span>
+                          <h4 className="qc-title">{tr(isEn, 'Kết quả & Phúc khảo', 'Grades & Appeals')}</h4>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div
+                        className="utc-quick-card action-blue"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleNavClick('students')}
+                        onKeyDown={handleKeyActivate(() => handleNavClick('students'))}
+                      >
+                        <div className="qc-icon icon-bg-blue">🎓</div>
+                        <div className="qc-text">
+                          <span className="qc-tag">{tr(isEn, 'HƯỚNG DẪN', 'SUPERVISION')}</span>
+                          <h4 className="qc-title">{tr(isEn, 'Sinh viên hướng dẫn', 'Supervised Students')}</h4>
+                        </div>
+                      </div>
+
+                      <div
+                        className="utc-quick-card action-amber"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleNavClick('reviewer_schedule')}
+                        onKeyDown={handleKeyActivate(() => handleNavClick('reviewer_schedule'))}
+                      >
+                        <div className="qc-icon icon-bg-amber">📅</div>
+                        <div className="qc-text">
+                          <span className="qc-tag">{tr(isEn, 'PHẢN BIỆN', 'REVIEWER')}</span>
+                          <h4 className="qc-title">{tr(isEn, 'Lịch chấm phản biện', 'Reviewer Schedule')}</h4>
+                        </div>
+                      </div>
+
+                      <div
+                        className="utc-quick-card action-green"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleNavClick('documents')}
+                        onKeyDown={handleKeyActivate(() => handleNavClick('documents'))}
+                      >
+                        <div className="qc-icon icon-bg-green">📑</div>
+                        <div className="qc-text">
+                          <span className="qc-tag">{tr(isEn, 'TÀI LIỆU', 'DOCUMENTS')}</span>
+                          <h4 className="qc-title">{tr(isEn, 'Duyệt báo cáo & Đề cương', 'Review Submissions')}</h4>
+                        </div>
+                      </div>
+
+                      <div
+                        className="utc-quick-card action-red"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleNavClick('eval')}
+                        onKeyDown={handleKeyActivate(() => handleNavClick('eval'))}
+                      >
+                        <div className="qc-icon icon-bg-red">📊</div>
+                        <div className="qc-text">
+                          <span className="qc-tag">{tr(isEn, 'ĐÁNH GIÁ', 'EVALUATIONS')}</span>
+                          <h4 className="qc-title">{tr(isEn, 'Chấm điểm & Đánh giá', 'Scores & Evaluations')}</h4>
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </section>
 
                 <section className="utc-news-grid">

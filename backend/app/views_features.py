@@ -174,10 +174,18 @@ class ProjectSubmissionVersionsAPIView(APIView):
         return Response([serialize_version(v, request, include_matches, is_admin=admin_role) for v in qs])
 
     def post(self, request, pk):
-        project = get_object_or_404(GraduationProject.objects.select_related("student"), pk=pk)
+        project = get_object_or_404(GraduationProject.objects.select_related("student", "batch"), pk=pk)
         if project_role(request.user, project) != "STUDENT":
             return _forbidden("Chỉ sinh viên thực hiện đồ án mới được nộp bài.")
-        if project.status in ("PASSED", "FAILED", "DISQUALIFIED", "DEFERRED"):
+        if project.batch_id and getattr(project.batch, "is_closed", False):
+            return Response({"detail": "Đợt đồ án đã đóng."}, status=status.HTTP_409_CONFLICT)
+        allow_post_defense_revision = (
+            getattr(project, "defense_outcome", None) == "PASSED_WITH_REVISIONS"
+            and getattr(project, "revision_approved_at", None) is None
+        )
+        if project.status in ("PASSED", "FAILED", "DISQUALIFIED", "DEFERRED") and not (
+            allow_post_defense_revision and project.status == "PASSED"
+        ):
             return Response({"detail": "Đồ án đã kết thúc, không thể nộp thêm phiên bản."}, status=status.HTTP_409_CONFLICT)
         uploaded = request.FILES.get("file")
         if not uploaded:
@@ -186,9 +194,8 @@ class ProjectSubmissionVersionsAPIView(APIView):
         if kind not in dict(SubmissionVersion.KIND_CHOICES):
             return Response({"kind": ["Loại bài nộp không hợp lệ."]}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Bản nháp báo cáo/quyển đồ án là sản phẩm của GĐ4. Những loại bài nộp
-        # khác vẫn giữ luồng cũ vì có thể thuộc giai đoạn bảo vệ/lưu trữ.
-        if kind == "REPORT":
+        # Bản nháp báo cáo/quyển đồ án là sản phẩm của GĐ4 (trừ trường hợp bảo vệ đạt - yêu cầu chỉnh sửa).
+        if kind == "REPORT" and not allow_post_defense_revision:
             stage_error = workflow_stages.check_stage_write(project, 4)
             if stage_error:
                 stage_error.pop("workflow", None)
@@ -346,10 +353,16 @@ class RubricListCreateAPIView(APIView):
 
     def get(self, request):
         qs = Rubric.objects.prefetch_related("criteria").filter(is_active=True)
-        if request.query_params.get("role"):
-            qs = qs.filter(evaluator_role=request.query_params["role"].upper())
-        if request.query_params.get("batch_id"):
-            qs = qs.filter(Q(batch_id=request.query_params["batch_id"]) | Q(batch__isnull=True))
+        role_param = request.query_params.get("role") or request.query_params.get("evaluator_role")
+        if role_param:
+            qs = qs.filter(evaluator_role=role_param.upper())
+        batch_id = request.query_params.get("batch_id")
+        if batch_id:
+            try:
+                batch_id_int = int(batch_id)
+            except (TypeError, ValueError):
+                return Response({"detail": "batch_id không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+            qs = qs.filter(Q(batch_id=batch_id_int) | Q(batch__isnull=True))
         return Response([serialize_rubric(r) for r in qs])
 
     def post(self, request):
@@ -798,20 +811,24 @@ class AdminArchiveListAPIView(APIView):
             "final_version", "archived_by",
         ).order_by("-archived_at")
 
-        if request.query_params.get("batch_id"):
-            qs = qs.filter(project__batch_id=request.query_params["batch_id"])
+        batch_id = request.query_params.get("batch_id")
+        if batch_id:
+            try:
+                batch_id_int = int(batch_id)
+            except (TypeError, ValueError):
+                return Response({"detail": "batch_id không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+            qs = qs.filter(project__batch_id=batch_id_int)
         if request.query_params.get("visibility"):
             qs = qs.filter(visibility=request.query_params["visibility"].upper())
+        from .utils.batch_progress import vietnam_local_date
+        today = vietnam_local_date()
         if request.query_params.get("is_embargoed") in ("1", "true", "True"):
-            today = timezone.localdate()
             qs = qs.filter(
                 visibility="EMBARGOED"
             ).filter(Q(embargo_until__isnull=True) | Q(embargo_until__gt=today))
         elif request.query_params.get("is_embargoed") in ("0", "false", "False"):
-            today = timezone.localdate()
             qs = qs.exclude(
-                visibility="EMBARGOED",
-                embargo_until__gt=today,
+                Q(visibility="EMBARGOED") & (Q(embargo_until__isnull=True) | Q(embargo_until__gt=today))
             )
         q = (request.query_params.get("q") or "").strip()
         if q:

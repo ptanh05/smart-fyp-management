@@ -162,6 +162,7 @@ const UTCEvaluationSheetModal: React.FC<UTCEvaluationSheetModalProps> = ({
           </div>
 
           {/* Table Breakdown */}
+          <div className="table-container">
           <table className="utc-grade-table">
             <thead>
               <tr>
@@ -224,6 +225,7 @@ const UTCEvaluationSheetModal: React.FC<UTCEvaluationSheetModalProps> = ({
               </tr>
             </tbody>
           </table>
+          </div>
 
           {/* Result conclusion */}
           <div

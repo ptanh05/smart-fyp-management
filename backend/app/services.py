@@ -1824,10 +1824,10 @@ class AcademicClearanceService:
         - Đủ: Cho phép bảo vệ (DEFENSE_READY)
         - Không đủ: Chuyển sang xét bảo lưu đồ án
         """
-        if project.academic_clearance_status == "CLEARED":
+        if project.academic_clearance_status in ("ELIGIBLE", "CLEARED"):
             if project.is_eligible_for_defense:
                 # Không kéo đồ án đã/đang bảo vệ lùi về DEFENSE_READY
-                if project.status not in {"DEFENDING", "DEFENDED", "PASSED", "FAILED"}:
+                if project.status not in {"WAITING", "DEFENDING", "DEFENDED", "PASSED", "FAILED"}:
                     project.status = "DEFENSE_READY"
                     project.save(update_fields=["status"])
                 return True, "Đủ điều kiện bảo vệ đồ án tốt nghiệp"

@@ -92,6 +92,7 @@ export const SkeletonTable: React.FC<{
   columns?: number;
   hasHeader?: boolean;
 }> = ({ rows = 5, columns = 4, hasHeader = true }) => (
+  <div className="table-container">
   <table className="table skeleton-table">
     {hasHeader && (
       <thead>
@@ -110,6 +111,7 @@ export const SkeletonTable: React.FC<{
       ))}
     </tbody>
   </table>
+  </div>
 );
 
 // Skeleton for profile info

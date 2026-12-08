@@ -1,5 +1,5 @@
 {
-  "contract_version": "2026-11-24.1",
+  "contract_version": "2026-12-07.1",
   "description": "Bộ case contract 6 giai đoạn dùng chung cho smart-fyp-management và Smart-Fyp-Admin. Sửa đồng thời cả hai repo.",
   "project_defaults": {
     "status": "ALLOCATED",
@@ -842,6 +842,38 @@
           false,
           false,
           false
+        ]
+      }
+    },
+    {
+      "id": "R06_waiting_defense_stage",
+      "description": "Đồ án trạng thái WAITING (hội đồng chờ bảo vệ) thuộc GĐ6",
+      "batch": {
+        "current_stage": "PHASE_5_IN_PROGRESS"
+      },
+      "project": {
+        "status": "WAITING",
+        "topic_review_status": "APPROVED",
+        "is_eligible_for_defense": true
+      },
+      "expected": {
+        "current_stage_number": 6,
+        "current_stage_key": "grade",
+        "statuses": [
+          "completed",
+          "completed",
+          "completed",
+          "completed",
+          "completed",
+          "active"
+        ],
+        "editable": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          true
         ]
       }
     }

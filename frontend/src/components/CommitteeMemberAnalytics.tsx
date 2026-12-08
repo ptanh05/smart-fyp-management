@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../services/api';
+import { getErrorMessage } from '../utils/notify';
 import type { CommitteeMemberAnalytics as CommitteeMemberAnalyticsType } from '../types';
 import './CommitteeMemberAnalytics.css';
 
@@ -16,8 +17,7 @@ const CommitteeMemberAnalytics: React.FC = () => {
         setAnalytics(data);
         setError(null);
       } catch (err: unknown) {
-        const errorMessage = err instanceof Error ? err.message : 'Failed to load analytics';
-        setError(errorMessage);
+        setError(getErrorMessage(err, 'Không thể tải dữ liệu thống kê.'));
         console.error('Failed to fetch analytics:', err);
       } finally {
         setLoading(false);

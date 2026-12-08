@@ -799,7 +799,8 @@ class AcademicGradesImportAPIView(APIView):
                 std = item["student"]
                 std.cpa = item["cpa"]
                 std.credits_accumulated = item["credits"]
-                is_eligible = (item["debt_credits"] < 10)
+                cpa_ok = True if item["cpa"] is None else (item["cpa"] >= 2.0)
+                is_eligible = (item["debt_credits"] < 10) and cpa_ok
                 std.is_eligible_for_thesis = is_eligible
                 std.save(update_fields=["cpa", "credits_accumulated", "is_eligible_for_thesis"])
 
@@ -808,14 +809,25 @@ class AcademicGradesImportAPIView(APIView):
                     proj.debt_credits = item["debt_credits"]
                     proj.initial_eligibility = "ELIGIBLE" if is_eligible else "INELIGIBLE"
                     proj.academic_clearance_status = "CLEARED" if is_eligible else "NOT_CLEARED"
+                    protected_statuses = (
+                        "WAITING", "DEFENDING", "DEFENDED", "PASSED", "FAILED", "DEFERRED", "DISQUALIFIED"
+                    )
                     if is_eligible:
-                        proj.ineligibility_reason = f"Đủ điều kiện làm đồ án (Nợ {item['debt_credits']} TC < 10 TC)"
+                        proj.ineligibility_reason = (
+                            f"Đủ điều kiện làm đồ án (Nợ {item['debt_credits']} TC < 10 TC, "
+                            f"CPA {item['cpa'] if item['cpa'] is not None else 'N/A'})"
+                        )
                     else:
-                        proj.status = "DEFERRED"
-                        proj.deferral_status = "APPROVED"
-                        proj.deferral_reason = f"Bảo lưu do nợ {item['debt_credits']} tín chỉ (>= 10 TC theo quy định)"
-                        proj.deferral_decided_at = timezone.now()
-                        proj.ineligibility_reason = f"Nợ {item['debt_credits']} tín chỉ (>= 10 TC theo quy định) - Tự động loại khỏi đợt và bảo lưu"
+                        if proj.status not in protected_statuses:
+                            proj.status = "DEFERRED"
+                            proj.deferral_status = "APPROVED"
+                            proj.deferral_reason = (
+                                f"Bảo lưu do chưa đạt ĐK học vụ (Nợ {item['debt_credits']} TC, CPA {item['cpa']})"
+                            )
+                            proj.deferral_decided_at = timezone.now()
+                        proj.ineligibility_reason = (
+                            f"Chưa đạt ĐK làm đồ án (Nợ {item['debt_credits']} TC, CPA {item['cpa']})"
+                        )
                     proj.save(update_fields=[
                         "debt_credits", "initial_eligibility", "academic_clearance_status",
                         "status", "ineligibility_reason", "deferral_status",
@@ -1187,8 +1199,8 @@ class StudentOutlineSubmissionAPIView(APIView):
         if stage_error:
             return stage_error
 
-        topic_title_vi = request.data.get("topic_title_vi", "").strip()
-        topic_title_en = request.data.get("topic_title_en", "").strip()
+        topic_title_vi = str(request.data.get("topic_title_vi") or "").strip()
+        topic_title_en = str(request.data.get("topic_title_en") or "").strip()
         outline_file = request.FILES.get("outline_file")
 
         if not topic_title_vi:
@@ -1411,15 +1423,18 @@ class StudentMarkTaskCompletedAPIView(APIView):
 
         is_completed_val = request.data.get("is_completed")
         if is_completed_val is not None:
-            is_completed = str(is_completed_val).lower() in ["true", "1"]
+            if isinstance(is_completed_val, bool):
+                is_completed = is_completed_val
+            else:
+                is_completed = str(is_completed_val).strip().lower() in ["true", "1", "yes"]
         else:
-            is_completed = not task.is_completed
+            is_completed = task.is_completed
 
         student_notes = request.data.get("student_notes")
         if student_notes is not None:
             task.student_notes = str(student_notes).strip()
 
-        if is_completed:
+        if is_completed_val is not None and is_completed:
             if task.review_verdict != "ACCEPTED":
                 return Response(
                     {"detail": "Nhiệm vụ chỉ được hoàn thành sau khi GVHD đánh giá Đạt. Hãy nộp sản phẩm và chờ GVHD duyệt."},
@@ -1438,15 +1453,16 @@ class StudentMarkTaskCompletedAPIView(APIView):
 
         task.is_completed = is_completed
         now = timezone.now()
-        if is_completed:
-            task.status = "COMPLETED"
-            task.completed_at = now
-            task.submitted_at = now
-            if task.due_date and now.date() > task.due_date:
-                task.is_late = True
-        else:
-            task.status = "IN_PROGRESS"
-            task.completed_at = None
+        if is_completed_val is not None:
+            if is_completed:
+                task.status = "COMPLETED"
+                task.completed_at = now
+                task.submitted_at = now
+                if task.due_date and now.date() > task.due_date:
+                    task.is_late = True
+            else:
+                task.status = "IN_PROGRESS"
+                task.completed_at = None
         task.save()
 
         try:
@@ -1848,8 +1864,17 @@ class SupervisorDefenseEvaluationAPIView(APIView):
 
         project_id = request.data.get("project_id")
         supervisor_score = request.data.get("supervisor_score")
-        supervisor_feedback = request.data.get("supervisor_feedback", "").strip()
-        is_eligible = request.data.get("is_eligible_for_defense", True)
+        supervisor_feedback = str(request.data.get("supervisor_feedback") or "").strip()
+
+        def _parse_bool(val, default=False):
+            if val is None:
+                return default
+            if isinstance(val, bool):
+                return val
+            return str(val).strip().lower() in ("true", "1", "yes")
+
+        is_eligible = _parse_bool(request.data.get("is_eligible_for_defense"), default=True)
+        is_draft = _parse_bool(request.data.get("is_draft"), default=False)
 
         try:
             score = float(supervisor_score)
@@ -1858,28 +1883,34 @@ class SupervisorDefenseEvaluationAPIView(APIView):
         except (ValueError, TypeError):
             return Response({"supervisor_score": ["Điểm số không hợp lệ."]}, status=status.HTTP_400_BAD_REQUEST)
 
-        project = get_object_or_404(GraduationProject, id=project_id, supervisor=supervisor)
-        stage_error = require_exact_batch_stage(project, 6)
-        if stage_error:
-            return stage_error
-        is_draft = bool(request.data.get("is_draft", False))
-
-        already_finalized = AuditLog.objects.filter(
-            action_type="supervisor_evaluation_finalized",
-            field_name=f"project:{project.id}",
-        ).exists()
-        if not already_finalized:
-            try:
-                already_finalized = project.final_grade_summary.supervisor_score is not None
-            except Exception:
-                already_finalized = False
-        if already_finalized:
-            return Response(
-                {"detail": "Phiếu đánh giá GVHD đã được chốt chính thức và không thể chỉnh sửa."},
-                status=status.HTTP_409_CONFLICT,
-            )
-
         with transaction.atomic():
+            project = get_object_or_404(
+                GraduationProject.objects.select_for_update().select_related("batch", "student", "council"),
+                id=project_id,
+                supervisor=supervisor,
+            )
+            if project.batch_id and getattr(project.batch, "is_closed", False):
+                return Response({"detail": "Đợt đồ án đã đóng."}, status=status.HTTP_409_CONFLICT)
+
+            stage_error = require_exact_batch_stage(project, 6)
+            if stage_error:
+                return stage_error
+
+            already_finalized = AuditLog.objects.filter(
+                action_type="supervisor_evaluation_finalized",
+                field_name=f"project:{project.id}",
+            ).exists()
+            if not already_finalized:
+                try:
+                    already_finalized = project.final_grade_summary.supervisor_score is not None
+                except Exception:
+                    already_finalized = False
+            if already_finalized:
+                return Response(
+                    {"detail": "Phiếu đánh giá GVHD đã được chốt chính thức và không thể chỉnh sửa."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
             ScoreChangeLog.record(
                 "SUPERVISOR_SCORE", project=project, council=project.council, changed_by=user,
                 old=project.supervisor_score, new={"score": score, "is_draft": is_draft},
@@ -1888,22 +1919,49 @@ class SupervisorDefenseEvaluationAPIView(APIView):
             project.supervisor_feedback = supervisor_feedback
             project.supervisor_score_is_draft = is_draft
             if not is_draft:
-                project.is_eligible_for_defense = is_eligible
-                if is_eligible:
-                    # Không kéo đồ án đã/đang bảo vệ lùi về DEFENSE_READY
-                    if project.status not in {"DEFENDING", "DEFENDED", "PASSED", "FAILED"}:
-                        project.status = "DEFENSE_READY"
-                elif project.status in {"DEFENDING", "DEFENDED", "PASSED", "FAILED"}:
+                protected_statuses = {"DEFENDING", "DEFENDED", "PASSED", "FAILED"}
+                if project.status in protected_statuses:
                     pass
+                elif is_eligible:
+                    project.is_eligible_for_defense = True
+                    project.status = "DEFENSE_READY"
                 else:
+                    now_ts = timezone.now()
+                    deferral_reason = (
+                        f"Bảo lưu do GVHD đánh giá không đủ điều kiện bảo vệ: "
+                        f"{supervisor_feedback or 'Chưa hoàn thành nhiệm vụ theo yêu cầu'}"
+                    )
+                    project.is_eligible_for_defense = False
                     project.status = "DEFERRED"
                     project.deferral_status = "APPROVED"
-                    project.deferral_reason = f"Bảo lưu do GVHD đánh giá không đủ điều kiện bảo vệ: {supervisor_feedback or 'Chưa hoàn thành nhiệm vụ theo yêu cầu'}"
-                    project.deferral_decided_at = timezone.now()
+                    project.deferral_reason = deferral_reason
+                    project.deferral_decided_at = now_ts
+                    updated_pending = ThesisDeferralRequest.objects.filter(
+                        project=project, status="PENDING"
+                    ).update(
+                        status="APPROVED",
+                        supervisor_feedback=supervisor_feedback,
+                        admin_notes=deferral_reason,
+                        reviewed_by=user,
+                        reviewed_at=now_ts,
+                    )
+                    if not updated_pending and project.student_id and not ThesisDeferralRequest.objects.filter(
+                        project=project, status="APPROVED"
+                    ).exists():
+                        ThesisDeferralRequest.objects.create(
+                            project=project,
+                            student=project.student,
+                            reason=deferral_reason,
+                            status="APPROVED",
+                            supervisor_feedback=supervisor_feedback,
+                            admin_notes=deferral_reason,
+                            reviewed_by=user,
+                            reviewed_at=now_ts,
+                        )
                 project.save()
 
                 # Update Final Grade
-                summary, _ = FinalGradeSummary.objects.get_or_create(project=project)
+                summary, _ = FinalGradeSummary.objects.select_for_update().get_or_create(project=project)
                 summary.supervisor_score = score
                 policy = EvaluationPolicy.objects.filter(batch=project.batch).first()
                 summary.calculate_and_save(policy=policy)
@@ -2465,6 +2523,11 @@ def _missing_scoring_error(council, projects, members=None):
     """Kiểm tra đủ điểm thành viên hợp lệ + GVHD + GVPB. Trả về dict lỗi hoặc None."""
     if members is None:
         members = list(council.members.select_related("user", "supervisor").all())
+    if not any(m.role == "CHAIR" for m in members):
+        return {
+            "detail": f"Hội đồng {council.council_name} chưa có Chủ tịch hội đồng.",
+            "error": "missing_chair",
+        }
     for proj in projects:
         student_reg = proj.student.registration_no if proj.student else str(proj.id)
         eligible = _eligible_council_members(council, proj, members)
@@ -2521,7 +2584,7 @@ def _finalize_council_projects(council, projects, user, members=None):
         summary.is_finalized = True
         summary.calculate_and_save(policy=policy)
 
-        if proj.status in {"DEFENDED", "DEFENDING", "DEFENSE_READY", "WAITING"} and summary.final_score_10 is not None:
+        if proj.status in {"DEFENDED", "DEFENDING", "DEFENSE_READY", "WAITING", "PASSED", "FAILED"} and summary.final_score_10 is not None:
             proj.status = "PASSED" if summary.is_passed else "FAILED"
             update = ["status"]
             if not proj.defense_ended_at:
@@ -3075,10 +3138,15 @@ class CouncilFinalizeScoresAPIView(APIView):
             if proj and proj.council:
                 cid = proj.council.id
 
-        council = get_object_or_404(DefenseCouncil, id=cid)
+        council_qs = DefenseCouncil.objects.select_related("batch")
+        council = get_object_or_404(council_qs, id=cid)
         membership = CouncilMember.objects.filter(council=council, user=user).first()
         is_chair_or_secretary = membership and membership.role in ["CHAIR", "SECRETARY"]
-        is_admin = user.is_staff or getattr(user, "user_type", None) in ["admin", "committee_member"]
+        is_admin = bool(
+            user.is_staff
+            or user.is_superuser
+            or getattr(user, "user_type", None) in ["admin", "faculty_admin", "academic_staff", "giao_vu", "committee_member"]
+        )
 
         if not is_chair_or_secretary and not is_admin:
             return Response(
@@ -3086,37 +3154,72 @@ class CouncilFinalizeScoresAPIView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        all_members = list(council.members.select_related("user", "supervisor").all())
-
-        if project_id:
-            projects = GraduationProject.objects.filter(id=project_id, council=council).exclude(deferral_status="APPROVED").exclude(status="DEFERRED").select_related("student", "supervisor__user", "reviewer__user")
-        else:
-            projects = GraduationProject.objects.filter(council=council).exclude(deferral_status="APPROVED").exclude(status="DEFERRED").select_related("student", "supervisor__user", "reviewer__user")
-
-        projects_list = list(projects)
-        if any(p.status == "DEFENDING" for p in projects_list):
-            return Response(
-                {"detail": "Còn sinh viên đang bảo vệ. Hãy kết thúc lượt bảo vệ trước khi chốt điểm.", "error": "defense_in_progress"},
-                status=status.HTTP_409_CONFLICT,
-            )
-        err = _missing_scoring_error(council, projects_list, all_members)
-        if err:
-            return Response(err, status=status.HTTP_400_BAD_REQUEST)
-
         with transaction.atomic():
-            council = DefenseCouncil.objects.select_for_update().get(pk=council.pk)
-            council.is_finalized = True
-            council.locked_at = timezone.now()
-            council.locked_by = user
-            council.save(update_fields=["is_finalized", "locked_at", "locked_by"])
-            ScoreChangeLog.record("COUNCIL_LOCK", council=council, changed_by=user, new={"is_finalized": True})
+            council = DefenseCouncil.objects.select_for_update().select_related("batch").get(pk=council.pk)
+            if council.is_finalized:
+                return Response(
+                    {"detail": f"Hội đồng {council.council_name} đã chốt điểm trước đó.", "error": "council_already_finalized"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if council.batch_id and getattr(council.batch, "is_closed", False):
+                return Response(
+                    {"detail": "Đợt đồ án đã đóng, không thể chốt điểm Hội đồng.", "error": "batch_closed"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            all_members = list(council.members.select_related("user", "supervisor").all())
+            base_qs = (
+                GraduationProject.objects.select_for_update()
+                .filter(council=council, student__isnull=False)
+                .exclude(deferral_status="APPROVED")
+                .exclude(status__in=["DEFERRED", "DISQUALIFIED"])
+                .select_related("student", "supervisor__user", "reviewer__user")
+            )
+            if project_id:
+                projects_list = list(base_qs.filter(id=project_id))
+            else:
+                projects_list = list(base_qs)
+
+            if not projects_list:
+                return Response(
+                    {"detail": "Hội đồng chưa có đồ án nào đủ điều kiện để chốt điểm.", "error": "no_projects"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if any(p.status == "DEFENDING" for p in projects_list):
+                return Response(
+                    {"detail": "Còn sinh viên đang bảo vệ. Hãy kết thúc lượt bảo vệ trước khi chốt điểm.", "error": "defense_in_progress"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            err = _missing_scoring_error(council, projects_list, all_members)
+            if err:
+                return Response(err, status=status.HTTP_400_BAD_REQUEST)
+
             _finalize_council_projects(council, projects_list, user, all_members)
+
+            should_finalize_council = not project_id
+            if project_id:
+                all_council_projects = list(base_qs)
+                if all_council_projects:
+                    finalized_ids = set(
+                        FinalGradeSummary.objects.filter(
+                            project_id__in=[p.id for p in all_council_projects],
+                            is_finalized=True,
+                        ).values_list("project_id", flat=True)
+                    )
+                    should_finalize_council = all(p.id in finalized_ids for p in all_council_projects)
+
+            if should_finalize_council:
+                council.is_finalized = True
+                council.locked_at = timezone.now()
+                council.locked_by = user
+                council.save(update_fields=["is_finalized", "locked_at", "locked_by"])
+                ScoreChangeLog.record("COUNCIL_LOCK", council=council, changed_by=user, new={"is_finalized": True})
 
         return Response({
             "success": True,
             "message": f"Tổng hợp và chốt điểm thành công cho Hội đồng {council.council_name}!",
-            "is_locked": True,
-            "is_finalized": True,
+            "is_locked": council.is_finalized,
+            "is_finalized": council.is_finalized,
             "total_projects": len(projects_list),
         }, status=status.HTTP_200_OK)
 
@@ -4335,8 +4438,8 @@ class TopicDraftAPIView(APIView):
     def _update_topic_draft(self, request):
         user = request.user
         project_id = request.data.get("project_id")
-        topic_title_vi = request.data.get("topic_title_vi", "").strip()
-        topic_title_en = request.data.get("topic_title_en", "").strip()
+        topic_title_vi = str(request.data.get("topic_title_vi") or "").strip()
+        topic_title_en = str(request.data.get("topic_title_en") or "").strip()
 
         if not topic_title_vi:
             return Response({"detail": "Tên đề tài tiếng Việt là bắt buộc."}, status=status.HTTP_400_BAD_REQUEST)
@@ -4416,9 +4519,9 @@ class SupervisorConfirmTopicAPIView(APIView):
         if stage_error:
             return stage_error
 
-        topic_title_vi = request.data.get("topic_title_vi", "").strip()
-        topic_title_en = request.data.get("topic_title_en", "").strip()
-        update_fields = ["status"]
+        topic_title_vi = str(request.data.get("topic_title_vi") or "").strip()
+        topic_title_en = str(request.data.get("topic_title_en") or "").strip()
+        update_fields = ["status", "topic_review_status"]
 
         if topic_title_vi:
             project.topic_title_vi = topic_title_vi
@@ -4427,6 +4530,7 @@ class SupervisorConfirmTopicAPIView(APIView):
             project.topic_title_en = topic_title_en
             update_fields.append("topic_title_en")
 
+        project.topic_review_status = "GV_CONFIRMED"
         project.status = "TOPIC_CONFIRMED"
         project.save(update_fields=update_fields)
 
@@ -4458,9 +4562,9 @@ class TopicReSubmitAPIView(APIView):
     def post(self, request):
         user = request.user
         project_id = request.data.get("project_id")
-        topic_title_vi = request.data.get("topic_title_vi", "").strip()
-        topic_title_en = request.data.get("topic_title_en", "").strip()
-        description = request.data.get("description", "").strip() or request.data.get("topic_description", "").strip()
+        topic_title_vi = str(request.data.get("topic_title_vi") or "").strip()
+        topic_title_en = str(request.data.get("topic_title_en") or "").strip()
+        description = str(request.data.get("description") or "").strip() or str(request.data.get("topic_description") or "").strip()
 
         # Find target project
         if getattr(user, "user_type", "") == "student":
@@ -4556,11 +4660,19 @@ class AdminApproveTopicAPIView(APIView):
             )
 
         project_id = request.data.get("project_id")
-        decision = str(request.data.get("decision", "APPROVED")).upper().strip()  # APPROVED, REJECTED, REVISION
-        notes = str(request.data.get("notes", "")).strip()
+        decision = str(request.data.get("decision") or "APPROVED").upper().strip()
+        notes = str(request.data.get("notes") or "").strip()
+
+        approve_decisions = ("APPROVE", "APPROVED")
+        revision_decisions = ("REJECT", "REJECTED", "REVISION", "REVISION_REQUESTED", "REQUEST_REVISION")
+        if decision not in approve_decisions + revision_decisions:
+            return Response(
+                {"detail": f"decision không hợp lệ: '{decision}'. Chỉ chấp nhận APPROVED hoặc REJECTED/REVISION."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         # FLOW_14: Khoa ấn từ chối hoặc yêu cầu sửa nhưng để trống lý do -> Validate bắt buộc có lý do
-        if decision in ["REJECTED", "REVISION", "REVISION_REQUESTED"] and not notes:
+        if decision in revision_decisions and not notes:
             return Response(
                 {
                     "detail": "Vui lòng nhập lý do từ chối hoặc yêu cầu chỉnh sửa đề tài. Không được để trống lý do.",
@@ -4573,9 +4685,23 @@ class AdminApproveTopicAPIView(APIView):
 
         # TC_034: Database row-level lock với select_for_update ngăn Race condition khi 2 Admin duyệt cùng lúc
         with transaction.atomic():
-            project = GraduationProject.objects.select_for_update().get(id=project_id)
+            project = get_object_or_404(
+                GraduationProject.objects.select_for_update().select_related("batch"),
+                id=project_id,
+            )
+            if project.batch_id and getattr(project.batch, "is_closed", False):
+                return Response({"detail": "Đợt đồ án đã đóng."}, status=status.HTTP_409_CONFLICT)
+            protected_statuses = (
+                "IN_PROGRESS", "DEFENSE_READY", "WAITING",
+                "DEFENDING", "DEFENDED", "PASSED", "FAILED", "DEFERRED", "DISQUALIFIED",
+            )
+            if project.status in protected_statuses:
+                return Response(
+                    {"detail": f"Đồ án đang ở trạng thái {project.status}, không thể thay đổi kết quả duyệt đề tài."},
+                    status=status.HTTP_409_CONFLICT,
+                )
 
-            if decision == "APPROVED":
+            if decision in approve_decisions:
                 project.status = "TOPIC_APPROVED"
                 project.topic_review_status = "APPROVED"
                 project.topic_revision_notes = ""
@@ -5631,19 +5757,29 @@ class StudentDeferralRequestAPIView(APIView):
         if not student:
             return Response({"detail": "Chỉ dành cho sinh viên."}, status=status.HTTP_403_FORBIDDEN)
 
-        project = GraduationProject.objects.filter(student=student).first()
+        project = GraduationProject.objects.filter(student=student).select_related("batch").first()
         if not project:
-            batch = getattr(student, "academic_batch", None) or AcademicBatch.get_active_batch()
-            if batch:
-                project = GraduationProject.objects.create(
-                    student=student,
-                    batch=batch,
-                    status="DISQUALIFIED"
-                )
-            else:
-                return Response({"detail": "Chưa có đồ án hoặc đợt hợp lệ để xin bảo lưu."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {
+                    "error": "supervisor_required",
+                    "detail": "Sinh viên chưa được phân công GVHD nên chưa thể gửi đơn bảo lưu.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if project.batch and (project.batch.is_closed or project.batch.current_stage == "COMPLETED"):
+            return Response({"detail": "Đợt đồ án đã đóng, không thể gửi đơn bảo lưu."}, status=status.HTTP_409_CONFLICT)
+        if project.status in ("DEFENDING", "DEFENDED", "PASSED", "FAILED", "DEFERRED"):
+            return Response(
+                {"detail": f"Đồ án đang ở trạng thái {project.status}, không thể gửi đơn bảo lưu."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if ThesisDeferralRequest.objects.filter(project=project, status__in=["PENDING", "APPROVED"]).exists():
+            return Response(
+                {"detail": "Bạn đã có đơn bảo lưu đang chờ xử lý hoặc đã được duyệt."},
+                status=status.HTTP_409_CONFLICT,
+            )
 
-        reason = (request.data.get("reason", "") or request.data.get("reason_details", "")).strip()
+        reason = (request.data.get("reason", "") or request.data.get("reason_details", "") or "").strip()
         evidence_file = request.FILES.get("evidence_file")
 
         if not reason:
@@ -5699,24 +5835,19 @@ class AdminDeferralRequestListAPIView(APIView):
 
 class AdminReviewDeferralRequestAPIView(APIView):
     """Khoa duyệt đơn bảo lưu: APPROVED -> project.status='DEFERRED', REJECTED -> project.status='DISQUALIFIED'"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsAdminUserRole]
 
     def post(self, request, pk):
-        user = request.user
-        if getattr(user, "user_type", "") == "student":
+        deferral = get_object_or_404(
+            ThesisDeferralRequest.objects.select_related("project__batch", "project__student", "student__user"),
+            id=pk,
+        )
+        project = deferral.project
+        if project.batch and (project.batch.is_closed or project.batch.current_stage == "COMPLETED"):
             return Response(
-                {"detail": "Sinh viên không có quyền phê duyệt đơn bảo lưu đồ án (Chỉ dành cho Khoa/Ban quản trị)."},
-                status=status.HTTP_403_FORBIDDEN
+                {"detail": "Đợt đồ án đã đóng, không thể xét duyệt đơn bảo lưu."},
+                status=status.HTTP_409_CONFLICT,
             )
-
-        deferral = get_object_or_404(ThesisDeferralRequest, id=pk)
-        if not _is_faculty_admin(request):
-            owner = getattr(deferral.project, "supervisor", None)
-            if owner is None or owner.user_id != user.id:
-                return Response(
-                    {"detail": "Bạn chỉ được xét đơn bảo lưu của sinh viên do mình hướng dẫn."},
-                    status=status.HTTP_403_FORBIDDEN
-                )
 
         raw_decision = request.data.get("decision") or request.data.get("status") or request.data.get("action") or "APPROVED"
         raw_decision_str = str(raw_decision).upper().strip()
@@ -5729,17 +5860,20 @@ class AdminReviewDeferralRequestAPIView(APIView):
         admin_notes = str(admin_notes).strip()
 
         with transaction.atomic():
+            from .models import DefenseScheduleSlot
             deferral.status = decision
             deferral.admin_notes = admin_notes
             deferral.reviewed_at = timezone.now()
             deferral.reviewed_by = request.user
             deferral.save()
 
-            project = deferral.project
+            DefenseScheduleSlot.objects.filter(project=project).delete()
+            project.is_eligible_for_defense = False
+            project.council = None
+            project.reviewer = None
             if decision == "APPROVED":
                 project.status = "DEFERRED"
                 project.deferral_status = "APPROVED"
-                project.is_eligible_for_defense = False
                 msg = f"Khoa đã duyệt đơn bảo lưu đồ án cho sinh viên {project.student.registration_no}."
             else:
                 project.status = "DISQUALIFIED"
@@ -5751,7 +5885,19 @@ class AdminReviewDeferralRequestAPIView(APIView):
             project.save(update_fields=[
                 "status", "deferral_status", "deferral_reason",
                 "deferral_decided_at", "is_eligible_for_defense",
+                "council", "reviewer",
             ])
+
+            if project.supervisor_id and project.batch_id:
+                active_assigned = GraduationProject.objects.filter(
+                    batch_id=project.batch_id,
+                    supervisor_id=project.supervisor_id,
+                    student__isnull=False,
+                ).exclude(status__in=["DISQUALIFIED", "DEFERRED"]).count()
+                SupervisorQuota.objects.filter(
+                    batch_id=project.batch_id,
+                    supervisor_id=project.supervisor_id,
+                ).update(current_assigned=active_assigned)
 
         # Thông báo tới SV
         try:
@@ -5785,6 +5931,15 @@ class CloseBatchAPIView(APIView):
                 {
                     "detail": "Đợt đồ án đang mở đăng ký bổ sung. Vui lòng chốt phân công bổ sung trước khi kết thúc đợt.",
                     "error": "supplementary_open",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not DefenseCouncil.objects.filter(batch=batch).exists():
+            return Response(
+                {
+                    "detail": "Không thể kết thúc đợt đồ án khi chưa có Hội đồng bảo vệ nào.",
+                    "error": "no_councils",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )

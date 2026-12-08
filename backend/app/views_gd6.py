@@ -53,7 +53,7 @@ def _notify(user, title, message, action_url=None):
 
 def _get_project_with_council(project_id):
     project = get_object_or_404(
-        GraduationProject.objects.select_related("council", "student__user", "supervisor__user", "reviewer__user"),
+        GraduationProject.objects.select_related("council__batch", "batch", "student__user", "supervisor__user", "reviewer__user"),
         pk=project_id,
     )
     return project
@@ -123,6 +123,9 @@ class CouncilProjectOutcomeAPIView(APIView):
         council = project.council
         if not council:
             return Response({"detail": "Đồ án chưa được phân vào Hội đồng."}, status=status.HTTP_400_BAD_REQUEST)
+        batch = council.batch or project.batch
+        if batch and getattr(batch, "is_closed", False):
+            return Response({"detail": "Đợt đồ án đã đóng, không thể thay đổi kết luận Hội đồng."}, status=status.HTTP_409_CONFLICT)
         if not _can_manage_council(request.user, council):
             return Response(
                 {"detail": "Chỉ Chủ tịch hoặc Thư ký Hội đồng mới được ghi kết luận."},
@@ -165,7 +168,8 @@ class CouncilProjectOutcomeAPIView(APIView):
                     {"detail": "Hạn nộp bản chỉnh sửa không hợp lệ (định dạng YYYY-MM-DD)."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if deadline < timezone.localdate():
+            from .utils.batch_progress import vietnam_local_date
+            if deadline < vietnam_local_date():
                 return Response({"detail": "Hạn nộp bản chỉnh sửa phải từ hôm nay trở đi."}, status=status.HTTP_400_BAD_REQUEST)
         else:
             requirements = ""
@@ -179,7 +183,7 @@ class CouncilProjectOutcomeAPIView(APIView):
             project.defense_outcome = outcome
             project.revision_requirements = requirements
             project.revision_deadline = deadline
-            if outcome != "PASSED_WITH_REVISIONS":
+            if outcome != "PASSED_WITH_REVISIONS" or requirements != (old.get("revision_requirements") or ""):
                 project.revision_submitted_at = None
                 project.revision_note = ""
                 project.revision_approved_at = None
@@ -315,6 +319,46 @@ class CouncilReorderProjectsAPIView(APIView):
 # ------------------------------------------------------------------------------
 # 4. Lịch sử thay đổi điểm
 # ------------------------------------------------------------------------------
+def _redact_score_snapshot(val):
+    import json as _json
+
+    was_str = False
+    parsed = val
+    if isinstance(val, str):
+        raw_s = val.strip()
+        if not raw_s or raw_s[0] not in ("{", "["):
+            return val
+        try:
+            parsed = _json.loads(raw_s)
+            was_str = True
+        except Exception:
+            return val
+
+    _SECRET_KEYS = {"member", "member_name", "evaluator", "evaluator_name", "examiner", "examiner_name", "changed_by_name"}
+
+    def _clean(obj):
+        if isinstance(obj, dict):
+            out = {}
+            for k, v in obj.items():
+                if k in _SECRET_KEYS:
+                    continue
+                if k == "member_scores" and isinstance(v, list):
+                    out[k] = [
+                        {mk: mv for mk, mv in entry.items() if mk not in _SECRET_KEYS}
+                        if isinstance(entry, dict) else entry
+                        for entry in v
+                    ]
+                else:
+                    out[k] = _clean(v)
+            return out
+        if isinstance(obj, list):
+            return [_clean(item) for item in obj]
+        return obj
+
+    cleaned = _clean(parsed)
+    return _json.dumps(cleaned, ensure_ascii=False) if was_str else cleaned
+
+
 class ProjectScoreHistoryAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -338,15 +382,15 @@ class ProjectScoreHistoryAPIView(APIView):
             logs = ScoreChangeLog.objects.filter(
                 Q(project=project) | Q(project__isnull=True, council_id=project.council_id)
             ).select_related("changed_by", "member")
-        is_student = project.student and project.student.user_id == user.id
+        is_student = bool(project.student and project.student.user_id == user.id)
         items = []
         for log in logs[:500]:
             items.append({
                 "id": log.id,
                 "change_type": log.change_type,
                 "change_type_label": log.get_change_type_display(),
-                "old_value": log.old_value,
-                "new_value": log.new_value,
+                "old_value": _redact_score_snapshot(log.old_value) if is_student else log.old_value,
+                "new_value": _redact_score_snapshot(log.new_value) if is_student else log.new_value,
                 "reason": log.reason,
                 # Ẩn danh người chấm với sinh viên
                 "changed_by_name": None if is_student else _user_name(log.changed_by),
@@ -401,7 +445,8 @@ class StudentRevisionAPIView(APIView):
         project.revision_note = note
         project.revision_submitted_at = timezone.now()
         project.save(update_fields=["revision_note", "revision_submitted_at"])
-        late = bool(project.revision_deadline and timezone.localdate() > project.revision_deadline)
+        from .utils.batch_progress import vietnam_local_date
+        late = bool(project.revision_deadline and vietnam_local_date() > project.revision_deadline)
         if project.supervisor and project.supervisor.user:
             _notify(
                 project.supervisor.user,

@@ -1,5 +1,6 @@
 import { notify, notifyError, confirmDialog } from '../utils/notify';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useOptionalAuth } from '../contexts/AuthContext';
 import { useModalGuard } from '../utils/modalHooks';
 import { apiService, apiClient } from '../services/api';
 import UTCEvaluationSheetModal from './UTCEvaluationSheetModal';
@@ -18,8 +19,6 @@ import {
   DEFAULT_WEIGHTS,
   validateCouncilScores,
 } from '../types/gd6';
-
-import { API_BASE_URL as API_BASE } from '../services/api';
 
 interface UTCCouncilLiveDefenseViewProps {
   councilId?: number | null;
@@ -46,6 +45,14 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
   councilId,
   batchId,
 }) => {
+  const auth = useOptionalAuth();
+  const authUser = auth?.user;
+  const authUserType = auth?.userType ?? (typeof localStorage !== 'undefined' ? localStorage.getItem('user_type') : null);
+  const isAdminPortalUser = Boolean(
+    (authUser as any)?.user?.is_staff ||
+      (authUser as any)?.user?.is_superuser ||
+      ['admin', 'faculty_admin'].includes(String((authUser as any)?.user?.user_type || authUserType || ''))
+  );
   const [councilData, setCouncilData] = useState<Gd6CouncilData | null>(null);
   const [projects, setProjects] = useState<Gd6Project[]>([]);
   const [policy, setPolicy] = useState<Gd6Policy | null>(null);
@@ -106,6 +113,13 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
   const [signNote, setSignNote] = useState('');
   const [signingMinutes, setSigningMinutes] = useState(false);
 
+  const { requestClose: requestCloseSignModal, handleOverlayClick: handleSignOverlayClick } = useModalGuard({
+    isOpen: Boolean(signModalProject),
+    onClose: () => setSignModalProject(null),
+    isDirty: Boolean(signNote.trim()),
+    confirmMessage: 'Bạn có ghi chú ký biên bản chưa lưu. Đóng mà không lưu?',
+  });
+
   // Score Sheet Preview Modal
   const [evalSheetProject, setEvalSheetProject] = useState<Gd6Project | null>(null);
 
@@ -129,7 +143,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
       const params: Record<string, any> = {};
       if (councilId) params.council_id = councilId;
       if (batchId) params.batch_id = batchId;
-      const res = await apiClient.get(`${API_BASE}/council/live-session/`, {
+      const res = await apiClient.get('/council/live-session/', {
         headers: getHeaders(),
         params,
       });
@@ -281,7 +295,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
     try {
       setOperatingProjectId(projectId);
       const res = await apiClient.post(
-        `${API_BASE}/council/chair/set-defense-status/`,
+        '/council/chair/set-defense-status/',
         {
           council_id: councilData?.id,
           project_id: projectId,
@@ -303,7 +317,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
     try {
       setRemindingProjectId(projectId);
       const res = await apiClient.post(
-        `${API_BASE}/council/remind-scoring/`,
+        '/council/remind-scoring/',
         { council_id: councilData?.id, project_id: projectId },
         { headers: getHeaders() }
       );
@@ -376,7 +390,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
         payload[c.key] = Number(scoreValues[c.key]);
       });
       const res = await apiClient.post(
-        `${API_BASE}/council/submit-score/`,
+        '/council/submit-score/',
         payload,
         { headers: getHeaders() }
       );
@@ -431,7 +445,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
     try {
       setLocking(true);
       const res = await apiClient.post(
-        `${API_BASE}/council/toggle-lock/`,
+        '/council/toggle-lock/',
         {
           council_id: councilData.id,
           lock: willLock,
@@ -612,7 +626,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
             <span className="text-xs utc-live-muted">Tổng số đề tài bảo vệ</span>
             <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{projects.length} Sinh viên</p>
           </div>
-          {councilData.can_lock && (
+          {councilData.can_lock && (!councilData.is_locked || isAdminPortalUser) && (
             <button
               onClick={handleToggleLock}
               disabled={locking}
@@ -1158,13 +1172,29 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
 
       {/* Modal Live Grading Form */}
       {showScoreModal && selectedProject && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50" onClick={handleScoreOverlayClick}>
-          <div className="utc-live-surface p-6 rounded-xl max-w-lg w-full shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
-            <div>
-              <span className="text-xs font-mono text-blue-600 dark:text-blue-400">
-                {selectedProject?.student_reg_no} - {selectedProject?.student_name}
-              </span>
-              <h3 className="text-base font-bold utc-live-title mt-1">{selectedProject?.topic_title_vi}</h3>
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-[1200]" onClick={handleScoreOverlayClick}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Chấm điểm bảo vệ - ${selectedProject.student_name}`}
+            className="utc-live-surface p-6 rounded-xl max-w-lg w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="text-xs font-mono text-blue-600 dark:text-blue-400">
+                  {selectedProject?.student_reg_no} - {selectedProject?.student_name}
+                </span>
+                <h3 className="text-base font-bold utc-live-title mt-1">{selectedProject?.topic_title_vi}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={requestCloseScoreModal}
+                aria-label="Đóng hộp thoại chấm điểm"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 text-sm px-2 py-1 flex-shrink-0"
+              >
+                ✕
+              </button>
             </div>
 
             {councilData.is_locked && (
@@ -1246,8 +1276,17 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
 
       {/* Minutes Signature Modal */}
       {signModalProject && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn">
-          <div className="utc-live-surface border border-indigo-500/30 p-6 rounded-2xl max-w-lg w-full shadow-2xl space-y-4">
+        <div
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1200] animate-fadeIn"
+          onClick={handleSignOverlayClick}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Ký xác nhận biên bản - ${signModalProject.student_name}`}
+            onClick={(e) => e.stopPropagation()}
+            className="utc-live-surface border border-indigo-500/30 p-6 rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4"
+          >
             <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div>
                 <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30">
@@ -1260,7 +1299,8 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
               </div>
               <button
                 type="button"
-                onClick={() => setSignModalProject(null)}
+                onClick={requestCloseSignModal}
+                aria-label="Đóng hộp thoại ký biên bản"
                 className="text-slate-400 hover:text-slate-600 text-sm px-2 py-1"
               >
                 ✕
@@ -1314,7 +1354,7 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setSignModalProject(null)}
+                  onClick={requestCloseSignModal}
                   className="px-4 py-2 rounded-lg utc-live-btn-neutral text-xs"
                 >
                   Đóng

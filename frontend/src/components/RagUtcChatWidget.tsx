@@ -51,6 +51,7 @@ const RagUtcChatWidget: React.FC = () => {
   return (
     <div
       className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-3"
+      style={{ zIndex: isOpen ? 1200 : undefined }}
       data-testid="rag-utc-chat-widget"
     >
       {isOpen && (
@@ -121,14 +122,14 @@ const RagUtcChatWidget: React.FC = () => {
               </p>
             </div>
 
-            <p className="rag-utc-popup-intro m-0 text-xs leading-relaxed text-slate-600">
+            <p className="rag-utc-popup-intro m-0 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               {isEn ? (
                 <>
-                  The <strong className="font-semibold text-[#173f9e]">RAG-UTC AI Assistant</strong> will support you throughout your thesis semester with upcoming capabilities:
+                  The <strong className="font-semibold text-[#173f9e] dark:text-sky-300">RAG-UTC AI Assistant</strong> will support you throughout your thesis semester with upcoming capabilities:
                 </>
               ) : (
                 <>
-                  Trợ lý <strong className="font-semibold text-[#173f9e]">Hỏi đáp AI RAG-UTC</strong> sẽ đồng hành cùng bạn trong suốt kỳ làm đồ án với các tiện ích sắp tới:
+                  Trợ lý <strong className="font-semibold text-[#173f9e] dark:text-sky-300">Hỏi đáp AI RAG-UTC</strong> sẽ đồng hành cùng bạn trong suốt kỳ làm đồ án với các tiện ích sắp tới:
                 </>
               )}
             </p>
@@ -140,7 +141,7 @@ const RagUtcChatWidget: React.FC = () => {
                   className="rag-utc-popup-item flex items-start gap-2 text-xs leading-relaxed text-slate-700"
                 >
                   <span
-                    className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#2563eb]/12 text-[#173f9e]"
+                    className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#2563eb]/12 text-[#173f9e] dark:bg-sky-500/20 dark:text-sky-300"
                     aria-hidden="true"
                   >
                     <svg className="h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">

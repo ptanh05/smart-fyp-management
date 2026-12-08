@@ -41,7 +41,9 @@ def normalize_department_name(department_name: str | None, department_code: str 
         return DEPARTMENT_CANONICAL_MAP["HTTT"]
     if "khoa hoc may tinh" in raw_ascii or raw_ascii == "khmt":
         return DEPARTMENT_CANONICAL_MAP["KHMT"]
-    if "mang may tinh" in raw_ascii or "attt" in raw_ascii or "an toan thong tin" in raw_ascii or raw_ascii == "mmt":
+    if "an toan thong tin" in raw_ascii or raw_ascii == "attt":
+        return DEPARTMENT_CANONICAL_MAP["ATTT"]
+    if "mang may tinh" in raw_ascii or "attt" in raw_ascii or raw_ascii == "mmt":
         return DEPARTMENT_CANONICAL_MAP["MMT"]
 
     # Chuan hoa tien to "Bo mon " -> "Bộ môn " neu chuoi bat dau bang Bo mon

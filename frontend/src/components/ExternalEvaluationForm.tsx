@@ -6,6 +6,7 @@ import type {
   ExternalEvaluationCreate 
 } from '../types';
 import { validateEvaluationForm } from '../utils/validation';
+import { getErrorMessage } from '../utils/notify';
 import ErrorMessage from './ErrorMessage';
 import './ExternalEvaluationForm.css';
 
@@ -131,12 +132,7 @@ const ExternalEvaluationForm: React.FC<ExternalEvaluationFormProps> = ({
       }
     } catch (error: unknown) {
       console.error('Failed to load assignment:', error);
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      if (errorMessage.includes('Network') || errorMessage.includes('fetch')) {
-        setError('Unable to connect to the server. Please check your internet connection and try again.');
-      } else {
-        setError('Failed to load assignment details. Please try again.');
-      }
+      setError(getErrorMessage(error, 'Không thể tải thông tin phân công. Vui lòng thử lại.'));
     } finally {
       setLoading(false);
     }

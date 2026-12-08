@@ -736,14 +736,26 @@ class UpdateTopicProposalAPIView(APIView):
 
         group = membership.group
 
-        topic_title = request.data.get("topic_title", "").strip()
-        topic_description = request.data.get("topic_description", "").strip()
+        topic_title = (request.data.get("topic_title") or "").strip()
+        topic_description = (request.data.get("topic_description") or "").strip()
 
         if not topic_title:
             return Response(
                 {"topic_title": ["Vui lòng nhập tên đề tài đề xuất."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        grad_proj = GraduationProject.objects.filter(student=student).select_related("batch").first()
+        if grad_proj:
+            if grad_proj.status in ("DEFENSE_READY", "WAITING", "DEFENDING", "DEFENDED", "PASSED", "FAILED", "DEFERRED", "DISQUALIFIED"):
+                return Response(
+                    {"message": f"Đồ án đang ở trạng thái {grad_proj.status}, không thể chỉnh sửa đề xuất đề tài."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            from .workflow_stages import check_stage_write
+            stage_err = check_stage_write(grad_proj, 3)
+            if stage_err:
+                return Response(stage_err, status=status.HTTP_409_CONFLICT)
 
         with transaction.atomic():
             group.tentative_topic = topic_title
@@ -753,11 +765,11 @@ class UpdateTopicProposalAPIView(APIView):
             group.save(update_fields=["tentative_topic", "tentative_description", "topic_status"])
 
             # Also sync with individual GraduationProject if existing
-            grad_proj = GraduationProject.objects.filter(student=student).first()
             if grad_proj:
                 grad_proj.topic_title_vi = topic_title
                 grad_proj.status = "OUTLINE_PENDING"
-                grad_proj.save(update_fields=["topic_title_vi", "status"])
+                grad_proj.topic_review_status = "DRAFT"
+                grad_proj.save(update_fields=["topic_title_vi", "status", "topic_review_status"])
 
             # If supervisor is assigned, notify supervisor
             supervisor = getattr(group, "supervisor", None)
@@ -788,12 +800,24 @@ class SupervisorTopicReviewAPIView(APIView):
 
     def post(self, request, group_id):
         user = request.user
-        if user.user_type not in ("supervisor", "committee_member", "admin"):
+        is_admin = bool(
+            getattr(user, "is_superuser", False)
+            or getattr(user, "is_staff", False)
+            or getattr(user, "user_type", "") in ("admin", "faculty_admin", "academic_staff", "giao_vu")
+        )
+        if not is_admin and user.user_type not in ("supervisor", "committee_member"):
             return Response({"message": "Không có quyền thực hiện thao tác này."}, status=status.HTTP_403_FORBIDDEN)
 
-        group = get_object_or_404(Group, id=group_id)
+        group = get_object_or_404(Group.objects.select_related("supervisor__user"), id=group_id)
+        if not is_admin:
+            if not group.supervisor or group.supervisor.user_id != user.id:
+                return Response(
+                    {"message": "Bạn không phải giảng viên hướng dẫn của nhóm này."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         verdict = request.data.get("verdict")  # APPROVED, REVISION_REQUESTED, REJECTED
-        notes = request.data.get("notes", "").strip()
+        notes = (request.data.get("notes") or "").strip()
 
         if verdict not in ("APPROVED", "REVISION_REQUESTED", "REJECTED"):
             return Response({"message": "Kết quả xét duyệt không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
@@ -802,6 +826,27 @@ class SupervisorTopicReviewAPIView(APIView):
             group.topic_status = verdict
             group.topic_revision_notes = notes
             group.save(update_fields=["topic_status", "topic_revision_notes"])
+
+            member_student_ids = list(
+                GroupMember.objects.filter(group=group).values_list("student_id", flat=True)
+            )
+            if group.leader_id and group.leader_id not in member_student_ids:
+                member_student_ids.append(group.leader_id)
+            if group.student_1_id and group.student_1_id not in member_student_ids:
+                member_student_ids.append(group.student_1_id)
+
+            review_map = {
+                "APPROVED": "GV_CONFIRMED",
+                "REVISION_REQUESTED": "REVISION_REQUIRED",
+                "REJECTED": "REJECTED",
+            }
+            if member_student_ids:
+                GraduationProject.objects.filter(student_id__in=member_student_ids).exclude(
+                    status__in=["OUTLINE_APPROVED", "IN_PROGRESS", "DEFENSE_READY", "WAITING", "DEFENDING", "DEFENDED", "PASSED", "FAILED", "DEFERRED", "DISQUALIFIED"]
+                ).update(
+                    topic_review_status=review_map[verdict],
+                    topic_revision_notes=notes,
+                )
 
             # Notify group members
             leader = group.leader or group.student_1

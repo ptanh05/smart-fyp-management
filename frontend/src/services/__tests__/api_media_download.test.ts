@@ -36,28 +36,34 @@ describe('Media Attachment Download & Token Refresh Flow', () => {
   });
 
   it('1. downloads file successfully with valid access token using Authorization header', async () => {
-    localStorage.setItem('access_token', 'valid_access_token_123');
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem('access_token', 'valid_access_token_123');
 
-    const mockBlob = new Blob(['sample file content'], {
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    });
-    const getSpy = vi.spyOn((apiService as any).api, 'get').mockResolvedValueOnce({
-      data: mockBlob,
-      headers: {
-        'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        'content-disposition': 'attachment; filename="bug_cong.docx"',
-      },
-      status: 200,
-    });
+      const mockBlob = new Blob(['sample file content'], {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+      const getSpy = vi.spyOn((apiService as any).api, 'get').mockResolvedValueOnce({
+        data: mockBlob,
+        headers: {
+          'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'content-disposition': 'attachment; filename="bug_cong.docx"',
+        },
+        status: 200,
+      });
 
-    await apiService.downloadFile('/media/chat_attachments/bug_cong.docx');
+      await apiService.downloadFile('/media/chat_attachments/bug_cong.docx');
 
-    expect(getSpy).toHaveBeenCalledTimes(1);
-    expect(window.URL.createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
-    expect(clickedElements.length).toBe(1);
-    expect(clickedElements[0].download).toBe('bug_cong.docx');
-    expect(window.URL.revokeObjectURL).toHaveBeenCalledWith(createdUrlMock);
-    expect(windowOpenSpy).not.toHaveBeenCalled();
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(window.URL.createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+      expect(clickedElements.length).toBe(1);
+      expect(clickedElements[0].download).toBe('bug_cong.docx');
+      vi.advanceTimersByTime(1000);
+      expect(window.URL.revokeObjectURL).toHaveBeenCalledWith(createdUrlMock);
+      expect(windowOpenSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('2. extracts UTF-8 encoded filename from RFC 5987 Content-Disposition header', async () => {

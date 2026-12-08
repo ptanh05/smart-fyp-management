@@ -1,4 +1,4 @@
-import { notify } from '../utils/notify';
+import { notifyError, getErrorMessage } from '../utils/notify';
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../services/api';
 import { useModalGuard } from '../utils/modalHooks';
@@ -55,7 +55,7 @@ const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       } catch (err: any) {
         console.error('Failed to load document for preview:', err);
         if (isMounted) {
-          setError(err.message || 'Không thể tải tài liệu để xem trước.');
+          setError(getErrorMessage(err, 'Không thể tải tài liệu để xem trước.'));
         }
       } finally {
         if (isMounted) {
@@ -114,7 +114,7 @@ const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
       await apiService.downloadDocument(documentUrl, fileName);
     } catch (err) {
       console.error('Download error:', err);
-      notify.error('Tải tài liệu thất bại.');
+      notifyError('Tải tài liệu thất bại', err);
     } finally {
       setDownloading(false);
     }

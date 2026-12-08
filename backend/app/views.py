@@ -2316,7 +2316,12 @@ class ProjectDetailAPiView(RetrieveUpdateDestroyAPIView):
             if "project_category" in data:
                 from app.models import ProjectTopicArea
                 project.topic_category = ProjectTopicArea.objects.filter(id=data["project_category"]).first()
-            if "topic_review_status" in data:
+            is_faculty_admin = bool(
+                request.user.is_staff
+                or request.user.is_superuser
+                or getattr(request.user, "user_type", "") in ("admin", "faculty_admin")
+            )
+            if "topic_review_status" in data and is_faculty_admin:
                 project.topic_review_status = data["topic_review_status"]
             elif project.topic_review_status == "REVISION_REQUIRED":
                 project.topic_review_status = "DRAFT"

@@ -1,5 +1,5 @@
 import { notify, notifyError, confirmDialog, promptDialog } from '../utils/notify';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { approveRevision } from '../services/gd6Api';
 import { TablePagination } from './TablePagination';
 import { getRelativeTime, formatDateVN, getTodayDateStr } from '../utils/dateUtils';
@@ -18,8 +18,6 @@ import { SubmissionVersionsPanel } from './FeatureExtensions';
 import { useBatchProgress } from '../contexts/BatchProgressContext';
 import DocumentViewerModal from './DocumentViewerModal';
 import './UTCSupervisorGraduationView.css';
-
-import { API_BASE_URL as API_BASE } from '../services/api';
 
 export type SupervisorGradTab = 'students' | 'survey' | 'outlines' | 'weekly' | 'supervision' | 'eval' | 'council_defense' | 'reviewer_schedule' | 'reviewer' | 'deferrals';
 
@@ -56,6 +54,17 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
   const [myCouncils, setMyCouncils] = useState<any[]>([]);
   const [selectedCouncilId, setSelectedCouncilId] = useState<number | null>(null);
   const [outlineReviews, setOutlineReviews] = useState<any[]>([]);
+  const [focusedReviewerProjectId, setFocusedReviewerProjectId] = useState<number | null>(null);
+  const reviewerCardRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    if (activeTab === 'reviewer' && focusedReviewerProjectId != null) {
+      const targetEl = reviewerCardRefs.current[focusedReviewerProjectId];
+      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }, [activeTab, focusedReviewerProjectId, reviewerProjects]);
 
   // Document Viewer Modal State
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -269,8 +278,23 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
 
   const handleApproveRevision = async (projectId: number, approved: boolean) => {
     const note = approved
-      ? (prompt('Ghi chú duyệt chỉnh sửa (tùy chọn):') ?? '')
-      : (prompt('Lý do từ chối chỉnh sửa:') ?? '');
+      ? await promptDialog('Nhập ghi chú duyệt chỉnh sửa sau bảo vệ (có thể để trống):', {
+          title: 'Duyệt bản chỉnh sửa luận văn',
+          label: 'Ghi chú duyệt (tùy chọn)',
+          placeholder: 'Ví dụ: Đã cập nhật đúng theo góp ý của Hội đồng...',
+          required: false,
+          confirmText: 'Duyệt chỉnh sửa',
+        })
+      : await promptDialog('Nhập lý do từ chối bản chỉnh sửa để sinh viên sửa lại:', {
+          title: 'Từ chối bản chỉnh sửa',
+          label: 'Lý do từ chối',
+          placeholder: 'Nhập chi tiết nội dung cần sinh viên bổ sung/chỉnh sửa...',
+          required: true,
+          minLength: 3,
+          danger: true,
+          confirmText: 'Từ chối chỉnh sửa',
+        });
+    if (note === null) return;
     if (!approved && !note.trim()) {
       notify.warning('Vui lòng nhập lý do từ chối.');
       return;
@@ -436,7 +460,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
   const fetchBatches = async () => {
     try {
       setLoadingBatches(true);
-      const res = await apiClient.get(`${API_BASE}/supervisor/my-batches/`, { headers: getHeaders() }).catch(() => null);
+      const res = await apiClient.get('/supervisor/my-batches/', { headers: getHeaders() }).catch(() => null);
       if (res?.data) {
         setBatches(res.data);
         // Auto-select batch đang mở gần nhất (nếu có)
@@ -465,9 +489,9 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       }
       const batchParam = `?batch_id=${effectiveBatchId}`;
       const [projRes, revRes, outRes, defRes] = await Promise.all([
-        apiClient.get(`${API_BASE}/supervisor/graduation-projects/${batchParam}`, { headers: getHeaders() }).catch(() => null),
-        apiClient.get(`${API_BASE}/reviewer/assigned-projects/${batchParam}`, { headers: getHeaders() }).catch(() => null),
-        apiClient.get(`${API_BASE}/supervisor/outline-group-reviews/${batchParam}`, { headers: getHeaders() }).catch(() => null),
+        apiClient.get(`/supervisor/graduation-projects/${batchParam}`, { headers: getHeaders() }).catch(() => null),
+        apiClient.get(`/reviewer/assigned-projects/${batchParam}`, { headers: getHeaders() }).catch(() => null),
+        apiClient.get(`/supervisor/outline-group-reviews/${batchParam}`, { headers: getHeaders() }).catch(() => null),
         apiService.getAdminDeferralRequests().catch(() => []),
       ]);
       if (projRes?.data) {
@@ -503,8 +527,8 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
     setShowAddTaskForm(false);
     try {
       const [logsRes, tasksRes] = await Promise.all([
-        apiClient.get(`${API_BASE}/supervisor/supervision-logs/?project_id=${project.id}`, { headers: getHeaders() }).catch(() => null),
-        apiClient.get(`${API_BASE}/supervisor/tasks/?project_id=${project.id}`, { headers: getHeaders() }).catch(() => null),
+        apiClient.get(`/supervisor/supervision-logs/?project_id=${project.id}`, { headers: getHeaders() }).catch(() => null),
+        apiClient.get(`/supervisor/tasks/?project_id=${project.id}`, { headers: getHeaders() }).catch(() => null),
       ]);
       if (logsRes?.data) setSupervisionLogs(logsRes.data);
       if (tasksRes?.data) setSupervisionTasks(tasksRes.data);
@@ -558,7 +582,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       }
 
       const res = await apiClient.post(
-        `${API_BASE}/supervisor/supervision-logs/`,
+        '/supervisor/supervision-logs/',
         payload,
         { headers: getHeaders() }
       );
@@ -574,8 +598,8 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       setShowAddLogForm(false);
 
       const [logsRes, tasksRes] = await Promise.all([
-        apiClient.get(`${API_BASE}/supervisor/supervision-logs/?project_id=${supervisionProject.id}`, { headers: getHeaders() }),
-        apiClient.get(`${API_BASE}/supervisor/tasks/?project_id=${supervisionProject.id}`, { headers: getHeaders() }),
+        apiClient.get(`/supervisor/supervision-logs/?project_id=${supervisionProject.id}`, { headers: getHeaders() }),
+        apiClient.get(`/supervisor/tasks/?project_id=${supervisionProject.id}`, { headers: getHeaders() }),
       ]);
       if (logsRes?.data) setSupervisionLogs(logsRes.data);
       if (tasksRes?.data) setSupervisionTasks(tasksRes.data);
@@ -600,7 +624,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
     try {
       setSavingTask(true);
       const res = await apiClient.post(
-        `${API_BASE}/supervisor/tasks/`,
+        '/supervisor/tasks/',
         {
           project_id: supervisionProject.id,
           title: taskTitle,
@@ -615,7 +639,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       setTaskDesc('');
       setTaskDueDate('');
       setShowAddTaskForm(false);
-      const tasksRes = await apiClient.get(`${API_BASE}/supervisor/tasks/?project_id=${supervisionProject.id}`, { headers: getHeaders() });
+      const tasksRes = await apiClient.get(`/supervisor/tasks/?project_id=${supervisionProject.id}`, { headers: getHeaders() });
       if (tasksRes?.data) setSupervisionTasks(tasksRes.data);
     } catch (err: any) {
       notifyError('Lỗi giao việc', err);
@@ -627,7 +651,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
   const handleDeleteTask = async (taskId: number) => {
     if (!(await confirmDialog('Bạn có chắc chắn muốn xóa nhiệm vụ này?', { danger: true, confirmText: 'Xóa' }))) return;
     try {
-      await apiClient.delete(`${API_BASE}/supervisor/tasks/${taskId}/`, { headers: getHeaders() });
+      await apiClient.delete(`/supervisor/tasks/${taskId}/`, { headers: getHeaders() });
       setSupervisionTasks(supervisionTasks.filter((t) => t.id !== taskId));
     } catch (err: any) {
       notifyError('Lỗi xóa nhiệm vụ', err);
@@ -781,7 +805,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       notify.success('Đã lưu kết quả đánh giá nhiệm vụ thành công!');
       setShowTaskReviewModal(false);
       if (supervisionProject) {
-        const tasksRes = await apiClient.get(`${API_BASE}/supervisor/tasks/?project_id=${supervisionProject.id}`, { headers: getHeaders() });
+        const tasksRes = await apiClient.get(`/supervisor/tasks/?project_id=${supervisionProject.id}`, { headers: getHeaders() });
         if (tasksRes?.data) setSupervisionTasks(tasksRes.data);
       }
     } catch (err: any) {
@@ -818,7 +842,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
     const finalVerdict = isAlreadyApproved ? 'APPROVED' : verdict;
     try {
       await apiClient.post(
-        `${API_BASE}/supervisor/outline/review/`,
+        '/supervisor/outline/review/',
         {
           project_id: selectedProject.id,
           verdict: finalVerdict,
@@ -845,7 +869,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
     if (!selectedReport) return;
     try {
       await apiClient.post(
-        `${API_BASE}/supervisor/weekly-feedback/`,
+        '/supervisor/weekly-feedback/',
         {
           report_id: selectedReport.id,
           rating: weeklyRating,
@@ -869,7 +893,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
     }
     try {
       await apiClient.post(
-        `${API_BASE}/supervisor/defense-evaluation/`,
+        '/supervisor/defense-evaluation/',
         {
           project_id: selectedProject.id,
           supervisor_score: Number(evalScore),
@@ -896,7 +920,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
     if (!selectedProject) return;
     try {
       await apiClient.post(
-        `${API_BASE}/reviewer/submit-evaluation/`,
+        '/reviewer/submit-evaluation/',
         {
           project_id: selectedProject.id,
           reviewer_score: Number(revScore),
@@ -1456,7 +1480,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                       {fileUrl && (
                         <button
                           type="button"
-                          onClick={() => apiService.downloadFile(fileUrl, `De_cuong_${r.student_reg_no || 'DATN'}.pdf`)}
+                          onClick={() => void apiService.downloadFile(fileUrl, `De_cuong_${r.student_reg_no || 'DATN'}.pdf`).catch((err) => notifyError('Không thể tải đề cương', err))}
                           className="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg text-xs font-semibold transition"
                           title="Tải tệp đề cương PDF về máy"
                         >
@@ -1727,9 +1751,9 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                   <p className="text-xs text-slate-700"><b>Đề tài:</b> {p.topic_title_vi}</p>
                   <div className="flex items-center gap-2 pt-0.5">
                     <span className="text-xs text-emerald-700 font-bold">
-                      Điểm GVHD: {p.supervisor_score !== null ? `${p.supervisor_score} / 10đ` : 'Chưa chấm'}
+                      Điểm GVHD: {p.supervisor_score != null ? `${p.supervisor_score} / 10đ` : 'Chưa chấm'}
                     </span>
-                    {p.supervisor_score !== null && (
+                    {p.supervisor_score != null && (
                       p.supervisor_score_is_draft ? (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300">
                           BẢN NHÁP
@@ -1746,14 +1770,14 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                 <button
                   onClick={() => {
                     setSelectedProject(p);
-                    setEvalScore(p.supervisor_score !== null ? p.supervisor_score.toString() : '');
+                    setEvalScore(p.supervisor_score != null ? p.supervisor_score.toString() : '');
                     setEvalFeedback(p.supervisor_feedback || '');
                     setIsEligible(p.is_eligible_for_defense);
                     setShowEvalModal(true);
                   }}
                   className="px-4 py-2 bg-[#2D469E] hover:bg-[#1D327B] text-white rounded-lg text-xs font-bold transition shadow-sm"
                 >
-                  {p.supervisor_score !== null ? 'Sửa điểm GVHD' : 'Chấm điểm GVHD'}
+                  {p.supervisor_score != null ? 'Sửa điểm GVHD' : 'Chấm điểm GVHD'}
                 </button>
               </div>
             ))}
@@ -1839,7 +1863,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                 Lịch chi tiết các đồ án Thầy/Cô được phân công làm Giảng viên phản biện.
               </p>
             </div>
-            <div className="rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-800">
+            <div className="rounded-full border border-blue-200 dark:border-blue-800/50 bg-blue-50 dark:bg-blue-950/40 px-3 py-1 text-xs font-bold text-blue-800 dark:text-blue-200">
               {reviewerProjects.filter((p) => p.defense_schedule).length} lịch đã xếp
             </div>
           </div>
@@ -1860,29 +1884,29 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                 .map((project) => {
                   const schedule = project.defense_schedule;
                   return (
-                    <article key={project.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                    <article key={project.id} className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm">
                       <div className={`grid gap-3 p-4 ${schedule ? 'md:grid-cols-[170px_1fr_auto]' : 'md:grid-cols-[1fr_auto]'}`}>
                         {schedule && (
-                          <div className="rounded-xl border border-blue-200 bg-blue-50 p-3">
-                            <p className="text-xs font-bold uppercase text-blue-700">
+                          <div className="rounded-xl border border-blue-200 dark:border-blue-800/50 bg-blue-50 dark:bg-blue-950/40 p-3">
+                            <p className="text-xs font-bold uppercase text-blue-700 dark:text-sky-300">
                               {schedule.date ? formatDateVN(schedule.date) : 'Chưa có ngày'}
                             </p>
-                            <p className="mt-1 text-lg font-extrabold text-slate-900">
+                            <p className="mt-1 text-lg font-extrabold text-slate-900 dark:text-white">
                               {schedule.start_time || '—'}{schedule.end_time ? ` – ${schedule.end_time}` : ''}
                             </p>
-                            <p className="mt-1 text-xs font-semibold text-slate-600">📍 {schedule.room || 'Chưa có phòng'}</p>
+                            <p className="mt-1 text-xs font-semibold text-slate-600 dark:text-slate-300">📍 {schedule.room || 'Chưa có phòng'}</p>
                           </div>
                         )}
 
                         <div className="min-w-0 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold text-[#2D469E]">
+                            <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 font-mono text-xs font-bold text-[#2D469E] dark:text-sky-300">
                               {project.student_reg_no}
                             </span>
-                            <strong className="text-sm text-slate-900">{project.student_name}</strong>
-                            {schedule?.order_number && <span className="text-xs text-slate-500">Thứ tự #{schedule.order_number}</span>}
+                            <strong className="text-sm text-slate-900 dark:text-slate-100">{project.student_name}</strong>
+                            {schedule?.order_number && <span className="text-xs text-slate-500 dark:text-slate-400">Thứ tự #{schedule.order_number}</span>}
                           </div>
-                          <p className="text-sm font-semibold text-slate-800">{project.topic_title_vi}</p>
+                          <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{project.topic_title_vi}</p>
                           <p className="text-xs text-slate-500">GVHD: {project.supervisor?.full_name || 'Đang cập nhật'}</p>
                           <p className="text-xs text-slate-500">
                             Hội đồng: {schedule?.council_name || project.council_name || 'Khoa chưa xếp lịch chi tiết'}
@@ -1896,15 +1920,18 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
 
                         <div className="flex flex-col items-end justify-center gap-2">
                           <span className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${
-                            project.reviewer_score !== null
+                            project.reviewer_score != null
                               ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
                               : 'border-amber-300 bg-amber-50 text-amber-800'
                           }`}>
-                            {project.reviewer_score !== null ? `✓ Đã chấm ${project.reviewer_score}/10` : 'Chưa chấm phản biện'}
+                            {project.reviewer_score != null ? `✓ Đã chấm ${project.reviewer_score}/10` : 'Chưa chấm phản biện'}
                           </span>
                           <button
                             type="button"
-                            onClick={() => handleSelectTab('reviewer')}
+                            onClick={() => {
+                              setFocusedReviewerProjectId(project.id);
+                              handleSelectTab('reviewer');
+                            }}
                             className="rounded-lg bg-[#2D469E] px-3 py-2 text-xs font-bold text-white hover:bg-[#1D327B]"
                           >
                             Mở trang chấm phản biện
@@ -1942,8 +1969,15 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
               )}
               {reviewerProjects.map((p) => {
                 const isStage6 = !p.batch_stage_number || p.batch_stage_number === 6;
+                const isFocused = focusedReviewerProjectId === p.id;
                 return (
-                <div key={p.id} className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm hover:border-[#2D469E] hover:shadow-md transition flex flex-wrap items-center justify-between gap-4">
+                <div
+                  key={p.id}
+                  ref={(el) => { reviewerCardRefs.current[p.id] = el; }}
+                  className={`p-4 rounded-xl bg-white border shadow-sm hover:border-[#2D469E] hover:shadow-md transition flex flex-wrap items-center justify-between gap-4 ${
+                    isFocused ? 'border-[#2D469E] ring-2 ring-[#2D469E]/30' : 'border-slate-200'
+                  }`}
+                >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-mono text-xs font-bold text-[#2D469E]">({p.student_reg_no})</span>
@@ -1953,7 +1987,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                     <p className="text-xs text-slate-700"><b>Đề tài:</b> {p.topic_title_vi}</p>
                     <div className="flex items-center gap-3 pt-0.5 flex-wrap">
                       <span className="text-xs text-[#2D469E] font-bold">
-                        Điểm GVPB: {p.reviewer_score !== null ? `${p.reviewer_score} / 10đ` : 'Chưa chấm phản biện'}
+                        Điểm GVPB: {p.reviewer_score != null ? `${p.reviewer_score} / 10đ` : 'Chưa chấm phản biện'}
                       </span>
                       {p.reviewer_verdict && (
                         <span
@@ -1974,24 +2008,22 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                         </span>
                       )}
                       {p.thesis_file_url && (
-                        <a
-                          href={p.thesis_file_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs font-semibold text-indigo-700 hover:underline flex items-center gap-1"
+                        <button
+                          type="button"
+                          onClick={() => void apiService.downloadFile(p.thesis_file_url, `Do_an_${p.student_reg_no || p.id}.pdf`).catch((err) => notifyError('Không thể tải quyển đồ án', err))}
+                          className="text-xs font-semibold text-indigo-700 hover:underline flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
                         >
-                          📄 Xem quyển đồ án
-                        </a>
+                          📄 Tải quyển đồ án
+                        </button>
                       )}
                       {p.outline_file_url && (
-                        <a
-                          href={p.outline_file_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-xs font-semibold text-sky-700 hover:underline flex items-center gap-1"
+                        <button
+                          type="button"
+                          onClick={() => void apiService.downloadFile(p.outline_file_url, `De_cuong_${p.student_reg_no || p.id}.pdf`).catch((err) => notifyError('Không thể tải đề cương', err))}
+                          className="text-xs font-semibold text-sky-700 hover:underline flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer"
                         >
-                          📑 Xem đề cương
-                        </a>
+                          📑 Tải đề cương
+                        </button>
                       )}
                     </div>
                   </div>
@@ -2001,7 +2033,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                     title={!isStage6 ? `Đợt đang ở giai đoạn ${p.batch_stage_number}, chỉ được chấm phản biện ở Giai đoạn 6` : undefined}
                     onClick={() => {
                       setSelectedProject(p);
-                      setRevScore(p.reviewer_score !== null ? p.reviewer_score.toString() : '');
+                      setRevScore(p.reviewer_score != null ? p.reviewer_score.toString() : '');
                       setRevFeedback(p.reviewer_feedback || '');
                       setRevVerdict(p.reviewer_verdict || 'APPROVED');
                       setShowReviewerModal(true);
@@ -2014,7 +2046,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                   >
                     {!isStage6
                       ? `Chờ Giai đoạn 6 (hiện GĐ ${p.batch_stage_number})`
-                      : p.reviewer_score !== null
+                      : p.reviewer_score != null
                       ? 'Sửa điểm Phản biện'
                       : 'Chấm Phản biện'}
                   </button>
@@ -2031,10 +2063,10 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       {/* Modal Outline Review */}
       {showOutlineModal && (
         <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1200] animate-fadeIn"
           onClick={outlineGuard.handleOverlayClick}
         >
-          <div className="bg-white border border-slate-200 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-md w-full shadow-2xl space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4">
             <div className="border-b border-slate-200 pb-3">
               <h3 className="text-base font-bold text-slate-900">Xét duyệt Đề cương ĐATN</h3>
               <p className="text-xs text-slate-500 mt-1">{selectedProject?.student_name} - {selectedProject?.topic_title_vi}</p>
@@ -2060,7 +2092,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                   </button>
                   <button
                     type="button"
-                    onClick={() => apiService.downloadFile(selectedProject.outline_file, `De_cuong_${selectedProject.student_name}.pdf`)}
+                    onClick={() => void apiService.downloadFile(selectedProject.outline_file, `De_cuong_${selectedProject.student_name}.pdf`).catch((err) => notifyError('Không thể tải đề cương', err))}
                     className="px-2.5 py-1.5 bg-white border border-slate-300 text-slate-700 rounded-lg text-xs font-semibold hover:bg-slate-50 transition"
                     title="Tải file PDF"
                   >
@@ -2144,10 +2176,10 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       {/* Modal Weekly Feedback */}
       {showWeeklyModal && (
         <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1200] animate-fadeIn"
           onClick={weeklyGuard.handleOverlayClick}
         >
-          <div className="bg-white border border-slate-200 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-md w-full shadow-2xl space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4">
             <div className="border-b border-slate-200 pb-3">
               <h3 className="text-base font-bold text-slate-900">Đánh giá Báo cáo Tuần {selectedReport?.week_number}</h3>
             </div>
@@ -2200,10 +2232,10 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       {/* Modal Supervisor Eval */}
       {showEvalModal && (
         <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1200] animate-fadeIn"
           onClick={evalGuard.handleOverlayClick}
         >
-          <div className="bg-white border border-slate-200 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-md w-full shadow-2xl space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4">
             <div className="border-b border-slate-200 pb-3">
               <h3 className="text-base font-bold text-slate-900">Phiếu Đánh giá của Giảng viên hướng dẫn</h3>
               <p className="text-xs text-slate-500 mt-1">{selectedProject?.student_name} - {selectedProject?.topic_title_vi}</p>
@@ -2280,10 +2312,10 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       {/* Modal Reviewer Eval */}
       {showReviewerModal && (
         <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1200] animate-fadeIn"
           onClick={reviewerGuard.handleOverlayClick}
         >
-          <div className="bg-white border border-slate-200 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-md w-full shadow-2xl space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4">
             <div className="border-b border-slate-200 pb-3">
               <h3 className="text-base font-bold text-slate-900">Phiếu Chấm Giảng viên Phản biện (20%)</h3>
               <p className="text-xs text-slate-500 mt-1">{selectedProject?.student_name} - {selectedProject?.topic_title_vi}</p>
@@ -2353,10 +2385,10 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       {/* Modal Quản lý Nhật ký & Giao việc cho SV */}
       {showSupervisionModal && (
         <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1200] animate-fadeIn"
           onClick={supervisionGuard.handleOverlayClick}
         >
-          <div className="bg-white border border-slate-200 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl space-y-5 text-slate-900">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-3xl w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-5 text-slate-900 dark:text-slate-100">
             {/* Modal Header */}
             <div className="flex items-start justify-between border-b border-slate-200 pb-4">
               <div>
@@ -2595,7 +2627,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => apiService.downloadFile(t.deliverable_file)}
+                                      onClick={() => void apiService.downloadFile(t.deliverable_file).catch((err) => notifyError('Không thể tải tệp sản phẩm', err))}
                                       className="text-slate-600 hover:text-slate-900 text-xs flex items-center gap-0.5 cursor-pointer bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200"
                                       title="Tải về máy"
                                     >
@@ -2957,8 +2989,8 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
 
       {/* Modal Phase 3: Xác nhận đề tài của Giảng viên hướng dẫn */}
       {showTopicConfirmModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn">
-          <div className="bg-white border border-slate-200 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-lg w-full shadow-2xl space-y-4 text-slate-900">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1200] animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4 text-slate-900 dark:text-slate-100">
             <div className="border-b border-slate-200 pb-3">
               <span className="text-xs text-amber-800 font-bold uppercase tracking-wider bg-amber-50 px-2.5 py-0.5 rounded border border-amber-300">
                 Giai đoạn 3: GV Xác nhận đề tài
@@ -3022,8 +3054,8 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
 
       {/* Modal Phase 5: GV Đánh giá kết quả nhiệm vụ của sinh viên */}
       {showTaskReviewModal && selectedTaskForReview && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn">
-          <div className="bg-white border border-slate-200 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-lg w-full shadow-2xl space-y-4 text-slate-900">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1200] animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4 text-slate-900 dark:text-slate-100">
             <div className="border-b border-slate-200 pb-3">
               <span className="text-xs text-emerald-800 font-bold uppercase tracking-wider bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-300">
                 Giai đoạn 5: Đánh giá nhiệm vụ
@@ -3050,7 +3082,7 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                       </button>
                       <button
                         type="button"
-                        onClick={() => apiService.downloadFile(selectedTaskForReview.deliverable_file)}
+                        onClick={() => void apiService.downloadFile(selectedTaskForReview.deliverable_file).catch((err) => notifyError('Không thể tải tệp sản phẩm', err))}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-200 text-slate-700 font-semibold hover:bg-slate-300 cursor-pointer"
                         title="Tải về máy"
                       >
@@ -3195,14 +3227,13 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
                       </td>
                       <td className="p-3">
                         {req.evidence_file ? (
-                          <a
-                            href={req.evidence_file}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="utc-sup-link"
+                          <button
+                            type="button"
+                            onClick={() => void apiService.downloadFile(req.evidence_file!).catch((err) => notifyError('Không thể tải minh chứng', err))}
+                            className="utc-sup-link bg-transparent border-0 p-0 cursor-pointer"
                           >
-                            <span>📎</span> Xem file ↗
-                          </a>
+                            <span>📎</span> Xem file
+                          </button>
                         ) : (
                           <span className="text-slate-400 italic">Không có</span>
                         )}
@@ -3259,8 +3290,8 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
 
       {/* Modal FLOW_14: Khoa từ chối đề tài bắt buộc nhập lý do */}
       {adminTopicModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn">
-          <div className="bg-white border border-slate-200 border-t-4 border-t-rose-600 p-6 rounded-2xl max-w-lg w-full shadow-2xl space-y-4 text-slate-900">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1200] animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 border-t-4 border-t-rose-600 p-6 rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4 text-slate-900 dark:text-slate-100">
             <div className="border-b border-slate-200 pb-3">
               <span className="text-xs text-rose-800 font-bold uppercase tracking-wider bg-rose-50 px-2.5 py-0.5 rounded border border-rose-300">
                 Khoa từ chối / Yêu cầu sửa đề tài
@@ -3314,8 +3345,8 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       )}
       {/* Modal GVHD góp ý đơn xin bảo lưu */}
       {deferralFeedbackReq && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn">
-          <div className="bg-white border border-slate-200 border-t-4 border-t-sky-600 p-6 rounded-2xl max-w-lg w-full shadow-2xl space-y-4 text-slate-900">
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[1200] animate-fadeIn">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 border-t-4 border-t-sky-600 p-6 rounded-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto shadow-2xl space-y-4 text-slate-900 dark:text-slate-100">
             <div className="border-b border-slate-200 pb-3">
               <span className="text-xs text-sky-800 font-bold uppercase tracking-wider bg-sky-50 px-2.5 py-0.5 rounded border border-sky-200">
                 💬 GVHD góp ý đơn xin bảo lưu

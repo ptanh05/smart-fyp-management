@@ -1,22 +1,14 @@
-import { notify } from '../utils/notify';
-import { formatFullName } from '../utils/nameHelper';
 import React, { useState, useEffect } from 'react';
+import { formatFullName } from '../utils/nameHelper';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from 'react-i18next';
 import { apiService } from '../services/api';
-import type { CommitteeMember, SupervisorOfStudentGroup, Document } from '../types';
+import type { CommitteeMember, SupervisorOfStudentGroup } from '../types';
 import Navbar from '../components/Navbar';
 import UTCAppLayout from '../components/UTCAppLayout';
-import TemplatesList from '../components/TemplatesList';
 import EvaluationForm, { committeeMemberEvaluationConfigs } from '../components/EvaluationForm';
 import type { EvaluationType } from '../components/EvaluationForm';
-import CommitteeMemberAnalytics from '../components/CommitteeMemberAnalytics';
-import AuditLogViewer from '../components/AuditLogViewer';
-import ExternalManagement from '../components/ExternalManagement';
-import DocumentRequirementsManager from '../components/DocumentRequirementsManager';
-import UTCFacultyAnalytics from '../components/UTCFacultyAnalytics';
 import { UTCCouncilLiveDefenseView } from '../components/UTCCouncilLiveDefenseView';
-import CouncilConflictManager from '../components/CouncilConflictManager';
 import { SkeletonProfile, SkeletonCardGrid, SkeletonEvaluationGrid } from '../components/SkeletonLoader';
 import UTCEvaluationSheetModal from '../components/UTCEvaluationSheetModal';
 import './Dashboard.css';
@@ -49,7 +41,6 @@ const CommitteeMemberDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState('utc_live_defense');
   const [profile, setProfile] = useState<CommitteeMember | null>(null);
   const [loading, setLoading] = useState(true);
-  const [selectedTemplateType, setSelectedTemplateType] = useState<string>('scope_document_template');
   const [panelGroups, setPanelGroups] = useState<SupervisorOfStudentGroup[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<SupervisorOfStudentGroup | null>(null);
   const [groupsLoading, setGroupsLoading] = useState(false);
@@ -85,7 +76,7 @@ const CommitteeMemberDashboard: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'groups' || activeTab === 'evaluations' || activeTab === 'documents') {
+    if (activeTab === 'groups' || activeTab === 'evaluations') {
       loadPanelGroups();
     }
   }, [activeTab, selectedBatchId, selectedCouncilId]);
@@ -95,7 +86,7 @@ const CommitteeMemberDashboard: React.FC = () => {
     const handleOnlineSync = () => {
       loadData();
       loadMyCouncils();
-      if (activeTab === 'groups' || activeTab === 'evaluations' || activeTab === 'documents') {
+      if (activeTab === 'groups' || activeTab === 'evaluations') {
         loadPanelGroups();
       }
     };
@@ -166,15 +157,6 @@ const CommitteeMemberDashboard: React.FC = () => {
       setPanelGroups([]);
     } finally {
       setGroupsLoading(false);
-    }
-  };
-
-  const handleExportConsolidatedReport = async () => {
-    try {
-      await apiService.downloadConsolidatedReport();
-    } catch (err) {
-      console.error('Failed to download report:', err);
-      notify.error('Tải báo cáo thất bại, vui lòng thử lại.');
     }
   };
 
@@ -268,77 +250,19 @@ const CommitteeMemberDashboard: React.FC = () => {
               batchId={selectedBatchId}
             />
           )}
-          {activeTab === 'council_conflicts' && <CouncilConflictManager />}
-
-          {activeTab === 'overview' && (
-            <>
-              <div className="card">
-                <h2>{t('profile.title', 'Thông Tin Cá Nhân & Hồ Sơ UTC')}</h2>
-                <div className="profile-info">
-                  <p><strong>{t('profile.supervisorId', 'Mã Hội Đồng')}:</strong> {profile?.committee_id}</p>
-                  <p><strong>Hội Đồng Chấm:</strong> {profile?.panel_info?.name || `Hội đồng #${profile?.panel}` || 'N/A'}</p>
-                </div>
-              </div>
-
-              {/* Panel Information */}
-              {profile?.panel_info && (
-                <div className="card" style={{ marginTop: '20px' }}>
-                  <h2>📋 {t('committee.myPanel', 'Hội Đồng Của Tôi')}</h2>
-                  <div className="profile-info">
-                    <p><strong>{t('committee.panelName', 'Tên Hội Đồng')}:</strong> {profile.panel_info.name || `Hội đồng #${profile.panel_info.id}`}</p>
-                  </div>
-                  
-                  {profile.panel_info.members && profile.panel_info.members.length > 0 ? (
-                    <div style={{ marginTop: '15px' }}>
-                      <h4 style={{ marginBottom: '10px' }}>{t('committee.otherMembers', 'Các Thành Viên Khác Trong Hội Đồng')}</h4>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-                        {profile.panel_info.members.map(member => (
-                          <div key={member.id} className="panel-member-chip">
-                            <span style={{ fontWeight: '600' }}>
-                              {formatFullName(member.user)}
-                            </span>
-                            <span className="student-reg-badge">
-                              {member.committee_id}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="dashboard-section-desc" style={{ marginTop: '15px' }}>{t('committee.onlyMember', 'Bạn là thành viên duy nhất trong hội đồng này.')}</p>
-                  )}
-                  
-                  <div className="panel-info-banner">
-                    <p style={{ margin: 0, fontSize: '0.9rem' }}>
-                      <strong>{t('committee.groupsAssigned', 'Số đồ án được phân công')}:</strong> {panelGroups.length} {t('committee.groupsAssignedDesc', 'đồ án được phân công cho hội đồng của bạn đánh giá.')}
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* Analytics Section */}
-              <CommitteeMemberAnalytics />
-
-              {/* UTC Faculty Analytics Breakdown */}
-              <UTCFacultyAnalytics />
-            </>
-          )}
 
           {activeTab === 'groups' && (
             <div className="card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
                 <h2>{t('committee.groupsInPanel', 'Danh Sách Đồ Án Thuộc Hội Đồng')}</h2>
-                <div style={{ display: 'flex', gap: '10px' }}>
-                  <button className="btn btn-primary" onClick={handleExportConsolidatedReport}>
-                    📊 {t('committee.exportGradeReport', 'Xuất Báo Cáo Điểm')}
-                  </button>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                   <button className="btn btn-secondary" onClick={loadPanelGroups} disabled={groupsLoading}>
                     {groupsLoading ? t('committee.loading', 'Đang tải...') : t('committee.refresh', 'Làm mới')}
                   </button>
                 </div>
               </div>
               <p className="dashboard-section-desc">
-                {t('committee.groupsInPanelDesc', 'Đây là các sinh viên/đồ án được phân công cho hội đồng của bạn đánh giá. Chọn một đồ án để chấm điểm hoặc xem tài liệu đã nộp.')}
+                {t('committee.groupsInPanelDesc', 'Đây là các sinh viên/đồ án được phân công cho hội đồng của bạn đánh giá. Chọn một đồ án để chấm điểm.')}
               </p>
               <PanelGroupsList
                 groups={panelGroups}
@@ -353,51 +277,8 @@ const CommitteeMemberDashboard: React.FC = () => {
             </div>
           )}
 
-          {activeTab === 'documents' && (
-            <div className="card">
-              {selectedGroup ? (
-                <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-                    <div>
-                      <h2>{t('committee.documentsTitle', 'Tài liệu - Đồ án #')}{selectedGroup.id}</h2>
-                      <p className="dashboard-section-desc" style={{ marginTop: '8px' }}>
-                        <strong>{t('committee.project', 'Đề tài')}:</strong> {selectedGroup.project?.project_name || 'N/A'} |{' '}
-                        <strong>{t('committee.students', 'Sinh viên')}:</strong> {selectedGroup.group?.student_1_details?.user ? formatFullName(selectedGroup.group.student_1_details.user) : (selectedGroup.group as any)?.student_1?.name || selectedGroup.group?.student_1_details?.user?.username || 'N/A'}
-                      </p>
-                    </div>
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setActiveTab('groups')}
-                    >
-                      {t('committee.changeGroup', 'Đổi đồ án')}
-                    </button>
-                  </div>
-                  <GroupDocumentsList groupId={selectedGroup.id} />
-                </>
-              ) : (
-                <div className="empty-state">
-                  <h2>{t('committee.documents', 'Tài liệu')}</h2>
-                  <p>{t('committee.selectGroupForDocs', 'Vui lòng chọn một đồ án ở tab "Sinh Viên & Đồ Án" để xem tài liệu đã nộp.')}</p>
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => setActiveTab('groups')}
-                    style={{ marginTop: '16px' }}
-                  >
-                    {t('committee.goToPanelGroups', 'Đi tới Danh sách Đồ án')}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
           {activeTab === 'evaluations' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              {/* Khu vực chấm điểm trực tiếp Hội đồng Bảo vệ UTC (Thang 10) */}
-              <UTCCouncilLiveDefenseView
-                councilId={selectedCouncilId}
-                batchId={selectedBatchId}
-              />
-
               {/* Khu vực phiếu đánh giá chi tiết theo tiêu chí */}
               <div className="card">
                 {panelGroups.length > 0 && (
@@ -468,43 +349,6 @@ const CommitteeMemberDashboard: React.FC = () => {
             </div>
           )}
 
-          {activeTab === 'templates' && (
-            <div>
-              <div className="card" style={{ marginBottom: '20px' }}>
-                <h2>{t('committee.templatesManagement', 'Quản Lý Biểu Mẫu')}</h2>
-                <p className="dashboard-section-desc">
-                  {t('committee.templatesDesc', 'Tải lên các biểu mẫu tài liệu chuẩn cho sinh viên tải về và sử dụng theo hướng dẫn.')}
-                </p>
-                <div className="form-group">
-                  <label>{t('committee.templateType', 'Loại biểu mẫu')}</label>
-                  <select
-                    value={selectedTemplateType}
-                    onChange={(e) => setSelectedTemplateType(e.target.value)}
-                  >
-                    <option value="scope_document_template">{t('committee.scopeTemplate', 'Biểu mẫu Đề cương')}</option>
-                    <option value="srs_template">{t('committee.srsTemplate', 'Biểu mẫu Đặc tả yêu cầu (SRS)')}</option>
-                    <option value="sdd_template">{t('committee.sddTemplate', 'Biểu mẫu Thiết kế hệ thống (SDD)')}</option>
-                    <option value="final_report_template">{t('committee.finalReportTemplate', 'Biểu mẫu Báo cáo tốt nghiệp')}</option>
-                  </select>
-                </div>
-              </div>
-              <TemplatesList templateType={selectedTemplateType} />
-            </div>
-          )}
-
-          {activeTab === 'doc-requirements' && (
-            <DocumentRequirementsManager />
-          )}
-
-          {activeTab === 'audit' && (
-            <AuditLogViewer />
-          )}
-
-          {activeTab === 'external' && (
-            <div className="card">
-              <ExternalManagement />
-            </div>
-          )}
         </div>
       </div>
 
@@ -759,7 +603,15 @@ const CommitteeEvaluationsList: React.FC<{ groupId: number }> = ({ groupId }) =>
             <div
               key={evaluation.config.id}
               className="evaluation-card"
+              role="button"
+              tabIndex={0}
               onClick={() => handleEvaluationClick(evaluation.config)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  handleEvaluationClick(evaluation.config);
+                }
+              }}
             >
               <div className="evaluation-card-header">
                 <h3>{evaluation.config.name}</h3>
@@ -800,179 +652,6 @@ const CommitteeEvaluationsList: React.FC<{ groupId: number }> = ({ groupId }) =>
           onSaved={handleSaved}
         />
       )}
-    </div>
-  );
-};
-
-// Group Documents List Component for Committee Members
-const DOCUMENT_TYPES = [
-  { value: 'scope_document', label: 'Tài liệu Đề cương' },
-  { value: 'srs_document', label: 'Tài liệu Đặc tả yêu cầu (SRS)' },
-  { value: 'sdd_document', label: 'Tài liệu Thiết kế hệ thống (SDD)' },
-  { value: 'final_report_document', label: 'Báo cáo Khóa luận tốt nghiệp' },
-  { value: 'presentation_document', label: 'Slide Trình bày bảo vệ' },
-];
-
-const GroupDocumentsList: React.FC<{ groupId: number }> = ({ groupId }) => {
-  const { t } = useTranslation();
-  const [documents, setDocuments] = useState<{ [key: string]: Document[] }>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    loadDocuments();
-  }, [groupId]);
-
-  const loadDocuments = async () => {
-    setLoading(true);
-    setError(null);
-    const docsByType: { [key: string]: Document[] } = {};
-
-    try {
-      for (const docType of DOCUMENT_TYPES) {
-        try {
-          const docs = await apiService.getDocuments(docType.value, groupId);
-          if (docs && docs.length > 0) {
-            docsByType[docType.value] = docs;
-          }
-        } catch (err) {
-          // Silently skip if no documents of this type
-        }
-      }
-      setDocuments(docsByType);
-    } catch (err: any) {
-      console.error('Failed to load documents:', err);
-      setError(t('committee.loadDocsError', 'Không thể tải danh sách tài liệu'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDownload = async (fileUrl: string, fileName: string) => {
-    try {
-      await apiService.downloadDocument(fileUrl, fileName);
-    } catch (err) {
-      console.error('Failed to download document:', err);
-      notify.error('Tải tài liệu thất bại.');
-    }
-  };
-
-  const getStatusBadgeClass = (status: string): string => {
-    switch (status) {
-      case 'accepted':
-        return 'badge-success';
-      case 'rejected':
-        return 'badge-danger';
-      case 'accepted_by_student':
-        return 'badge-warning';
-      default:
-        return 'badge-pending';
-    }
-  };
-
-  const translateDocStatus = (status: string): string => {
-    switch (status) {
-      case 'accepted':
-        return t('committee.statusAccepted', 'Đã duyệt');
-      case 'rejected':
-        return t('committee.statusRejected', 'Từ chối');
-      case 'accepted_by_student':
-        return 'SV đã xác nhận';
-      case 'pending':
-        return t('committee.statusPending', 'Chờ duyệt');
-      default:
-        return status.replace(/_/g, ' ');
-    }
-  };
-
-  const formatDate = (dateString: string): string => {
-    return new Date(dateString).toLocaleDateString('vi-VN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
-  if (loading) {
-    return <SkeletonCardGrid count={3} />;
-  }
-
-  if (error) {
-    return (
-      <div className="empty-state">
-        <p style={{ color: '#dc3545' }}>{error}</p>
-        <button className="btn btn-primary" onClick={loadDocuments} style={{ marginTop: '10px' }}>
-          {t('committee.retry', 'Thử lại')}
-        </button>
-      </div>
-    );
-  }
-
-  const hasAnyDocuments = Object.keys(documents).length > 0;
-
-  if (!hasAnyDocuments) {
-    return (
-      <div className="empty-state">
-        <h3>{t('committee.noDocuments', 'Chưa có tài liệu')}</h3>
-        <p>{t('committee.noDocumentsDesc', 'Sinh viên/nhóm này chưa nộp tài liệu nào tới hội đồng. Hội đồng chỉ thấy các tài liệu đã được GVHD duyệt và nộp lên.')}</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="fade-in">
-      {DOCUMENT_TYPES.map((docType) => {
-        const docs = documents[docType.value];
-        if (!docs || docs.length === 0) return null;
-
-        return (
-          <div key={docType.value} style={{ marginBottom: '30px' }}>
-            <h3 style={{ marginBottom: '15px', borderBottom: '2px solid var(--divider, #e0e0e0)', paddingBottom: '8px' }}>
-              {docType.label}
-            </h3>
-            <table className="m-stagger table">
-              <thead>
-                <tr>
-                  <th>{t('committee.docTitle', 'Tiêu đề')}</th>
-                  <th>{t('committee.docStatus', 'Trạng thái')}</th>
-                  <th>{t('committee.docUploaded', 'Ngày nộp')}</th>
-                  <th>{t('committee.docActions', 'Thao tác')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {docs.map((doc) => (
-                  <tr key={doc.id}>
-                    <td>{doc.title}</td>
-                    <td>
-                      <span className={`badge ${getStatusBadgeClass(doc.status)}`}>
-                        {translateDocStatus(doc.status)}
-                      </span>
-                    </td>
-                    <td style={{ fontSize: '0.85rem', color: 'var(--text-soft, #64748b)' }}>
-                      {formatDate(doc.uploaded_at)}
-                    </td>
-                    <td>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => handleDownload(doc.uploaded_file, `${doc.title}.${doc.uploaded_file.split('.').pop()}`)}
-                      >
-                        {t('committee.download', 'Tải xuống')}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-      })}
-      <div style={{ marginTop: '20px', display: 'flex', justifyContent: 'flex-end' }}>
-        <button className="btn btn-secondary" onClick={loadDocuments}>
-          {t('committee.refreshDocuments', 'Làm mới tài liệu')}
-        </button>
-      </div>
     </div>
   );
 };

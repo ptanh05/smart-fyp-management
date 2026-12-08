@@ -6,6 +6,7 @@ import os
 import mimetypes
 import logging
 from django.conf import settings
+from django.db.models import Q
 from django.http import FileResponse, Http404, JsonResponse
 from django.core.files.storage import default_storage
 
@@ -74,7 +75,10 @@ def verify_access_token_or_media_token(token, file_path):
     # 2. Check if token is a signed Media Token (TimestampSigner)
     user_id = verify_media_token(cleaned_token, file_path)
     if user_id:
-        return user_id
+        User = get_user_model()
+        user = User.objects.filter(id=user_id, is_active=True).first()
+        if user:
+            return user
 
     # 3. Fallback: try parsing as JWT even if it doesn't match standard prefix
     try:
@@ -108,13 +112,64 @@ def is_safe_relative_path(rel_path):
 
 def _check_project_file_access(user, safe_rel_path):
     """
-    Tệp gắn với một đồ án cụ thể (bài nộp theo phiên bản, đề cương có chữ ký):
+    Tệp gắn với một đồ án cụ thể (bài nộp theo phiên bản, đề cương có chữ ký,
+    minh chứng bảo lưu, bài nộp task, báo cáo tuần):
     chỉ SV chủ đồ án, GVHD, GV phản biện, thành viên hội đồng, quản trị viên được tải.
     Ngoại lệ: phiên bản đã lưu trữ công khai/nội bộ và không bị embargo.
     Trả về None nếu đường dẫn không thuộc loại này (để các quy tắc khác xử lý).
     """
     norm = os.path.normpath(safe_rel_path).replace("\\", "/").lstrip("/")
+    while norm.startswith("media/"):
+        norm = norm[len("media/"):]
     parts = norm.split("/")
+
+    if parts[0] == "deferral_evidence":
+        from .models import ThesisDeferralRequest
+        from .views_features import project_role
+
+        def_req = ThesisDeferralRequest.objects.filter(
+            Q(evidence_file=norm) | Q(evidence_file=f"deferral_evidence/{os.path.basename(norm)}")
+        ).select_related("project__student", "project__supervisor", "project__reviewer", "student").first()
+        if not def_req:
+            return False
+        if def_req.student and def_req.student.user_id == user.id:
+            return True
+        return bool(def_req.project and project_role(user, def_req.project))
+
+    if parts[0] == "task_deliverables":
+        from .models import SupervisionTask
+        from .views_features import project_role
+
+        task = SupervisionTask.objects.filter(
+            Q(deliverable_file=norm) | Q(deliverable_file=f"task_deliverables/{os.path.basename(norm)}")
+        ).select_related("project__student", "project__supervisor", "project__reviewer").first()
+        if not task or not task.project:
+            return False
+        return bool(project_role(user, task.project))
+
+    if parts[0] == "weekly_reports":
+        from .models import WeeklyProgressReport
+        from .views_features import project_role
+
+        rep = WeeklyProgressReport.objects.filter(
+            Q(attached_file=norm) | Q(attached_file=f"weekly_reports/{os.path.basename(norm)}")
+        ).select_related("project__student", "project__supervisor", "project__reviewer").first()
+        if not rep or not rep.project:
+            return False
+        return bool(project_role(user, rep.project))
+
+    if parts[0] == "documents":
+        from .feature_models import SubmissionVersion
+        from .views_features import project_role
+
+        sv = SubmissionVersion.objects.filter(file=norm).select_related(
+            "project__student", "project__supervisor", "project__reviewer"
+        ).first()
+        if sv and sv.project:
+            return bool(project_role(user, sv.project))
+        # Tài liệu dùng chung của Khoa (không gắn với đồ án) vẫn cho phép xem.
+        return None
+
     project_id = None
     if len(parts) >= 2 and parts[0] == "submissions":
         project_id = parts[1]
@@ -151,54 +206,64 @@ def _check_project_file_access(user, safe_rel_path):
 def check_attachment_access(user, safe_rel_path):
     """
     Check if the authenticated user is authorized to access a chat attachment.
-    - Superuser, staff, admin, committee: full access.
-    - If file belongs to SupervisorGroupChatMessage:
-        User must be the supervisor OR an assigned student of that supervisor.
-    - If file belongs to ChatRoom:
-        User must be the student OR the supervisor in that chat room.
-    - General shared files (templates, outlines, news): allowed for authenticated users.
+    - Superuser, staff, admin, faculty_admin, academic_staff, giao_vu, committee: full access.
+    - Project-scoped files (submissions, outlines, deferral_evidence, task_deliverables, weekly_reports, documents): ownership verified.
+    - SupervisorGroupChatMessage / ChatRoom attachments: chat participant verified.
+    - Doc templates: allowed for authenticated users.
     """
     if not user or not user.is_authenticated:
         return False
 
     user_type = getattr(user, "user_type", "")
-    if getattr(user, "is_superuser", False) or getattr(user, "is_staff", False) or user_type in ["admin", "committee"]:
+    if (
+        getattr(user, "is_superuser", False)
+        or getattr(user, "is_staff", False)
+        or user_type in ["admin", "faculty_admin", "academic_staff", "giao_vu", "committee", "committee_member"]
+    ):
         return True
 
-    project_access = _check_project_file_access(user, safe_rel_path)
+    norm = os.path.normpath(safe_rel_path).replace("\\", "/").lstrip("/")
+    while norm.startswith("media/"):
+        norm = norm[len("media/"):]
+
+    project_access = _check_project_file_access(user, norm)
     if project_access is not None:
         return project_access
 
-    base_name = os.path.basename(safe_rel_path)
+    base_name = os.path.basename(norm)
 
-    try:
-        from .models import SupervisorGroupChatMessage
-        group_msg = SupervisorGroupChatMessage.objects.filter(
-            attachment__icontains=base_name
-        ).first()
-        if group_msg:
-            from .views_supervisor_group_chat import get_user_supervisor
-            user_sup = get_user_supervisor(user)
-            if user_sup and user_sup.id == group_msg.supervisor_id:
-                return True
-            return False
-    except Exception:
-        pass
+    if norm.startswith("chat_attachments/"):
+        try:
+            from .models import SupervisorGroupChatMessage
+            group_msg = SupervisorGroupChatMessage.objects.filter(
+                attachment__icontains=base_name
+            ).first()
+            if group_msg:
+                from .views_supervisor_group_chat import get_user_supervisor
+                user_sup = get_user_supervisor(user)
+                if user_sup and user_sup.id == group_msg.supervisor_id:
+                    return True
+                return False
+        except Exception:
+            pass
 
-    try:
-        from .models import ChatRoom
-        chat_room_msg = ChatRoom.objects.filter(
-            attachment__icontains=base_name
-        ).select_related("student__user", "supervisor__user").first()
-        if chat_room_msg:
-            if (chat_room_msg.student and chat_room_msg.student.user_id == user.id) or \
-               (chat_room_msg.supervisor and chat_room_msg.supervisor.user_id == user.id):
-                return True
-            return False
-    except Exception:
-        pass
+        try:
+            from .models import ChatRoom
+            chat_room_msg = ChatRoom.objects.filter(
+                attachment__icontains=base_name
+            ).select_related("student__user", "supervisor__user").first()
+            if chat_room_msg:
+                if (chat_room_msg.student and chat_room_msg.student.user_id == user.id) or \
+                   (chat_room_msg.supervisor and chat_room_msg.supervisor.user_id == user.id):
+                    return True
+                return False
+        except Exception:
+            pass
 
-    return True
+    if norm.startswith("doc_templates/"):
+        return True
+
+    return not norm.startswith(("outlines/", "submissions/", "deferral_evidence/", "task_deliverables/", "weekly_reports/"))
 
 
 class GetSignedMediaUrlAPIView(APIView):
@@ -215,9 +280,14 @@ class GetSignedMediaUrlAPIView(APIView):
             return Response({"detail": "Thiếu tham số file_path."}, status=status.HTTP_400_BAD_REQUEST)
 
         # Sanitize file path
-        norm_path = os.path.normpath(file_path).replace("\\", "/")
-        if norm_path.startswith("..") or os.path.isabs(norm_path):
+        norm_path = os.path.normpath(file_path).replace("\\", "/").lstrip("/")
+        while norm_path.startswith("media/"):
+            norm_path = norm_path[len("media/"):]
+        if not is_safe_relative_path(norm_path):
             return Response({"detail": "Đường dẫn tệp không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not check_attachment_access(request.user, norm_path):
+            return Response({"detail": "Bạn không có quyền truy cập tệp tin này."}, status=status.HTTP_403_FORBIDDEN)
 
         token = generate_media_token(request.user.id, norm_path)
         download_url = f"/api/media/download/{norm_path}?token={token}"
@@ -292,19 +362,13 @@ class SecureMediaDownloadView(APIView):
             )
 
         # 4. Locate File in Storage (Cloudflare R2 / AWS S3 / Local Storage)
+        # Chỉ tra đúng khóa đã được kiểm quyền ở bước 3 — KHÔNG đoán theo basename
+        # sang thư mục khác (tránh lách quyền vào outlines/, deferral_evidence/...).
         base_name = os.path.basename(safe_rel_path)
 
         candidate_storage_keys = [
             safe_rel_path,
-            f"chat_attachments/{base_name}",
-            f"documents/{base_name}",
-            f"doc_templates/{base_name}",
-            f"outlines/{base_name}",
-            f"task_deliverables/{base_name}",
-            f"weekly_reports/{base_name}",
-            f"deferral_evidence/{base_name}",
             f"media/{safe_rel_path}",
-            f"media/chat_attachments/{base_name}",
         ]
 
         found_file_handle = None
@@ -320,26 +384,22 @@ class SecureMediaDownloadView(APIView):
                 # Fall through to try other keys or local filesystem fallback
                 pass
 
-        # Local filesystem fallback (supports seed data / repository templates committed on disk)
+        # Local filesystem fallback: chỉ trong MEDIA_ROOT (và thư mục mẫu doc_templates
+        # được commit trong repo), luôn khóa chặt bằng commonpath.
         if not found_file_handle:
+            media_root = os.path.abspath(str(settings.MEDIA_ROOT))
             candidate_paths = [
-                os.path.abspath(os.path.join(settings.MEDIA_ROOT, safe_rel_path)),
-                os.path.abspath(os.path.join(settings.BASE_DIR, safe_rel_path)),
-                os.path.abspath(os.path.join(settings.BASE_DIR, "media", safe_rel_path)),
-                os.path.abspath(os.path.join(settings.MEDIA_ROOT, "chat_attachments", base_name)),
-                os.path.abspath(os.path.join(settings.BASE_DIR, "media", "chat_attachments", base_name)),
-                os.path.abspath(os.path.join(settings.BASE_DIR, "chat_attachments", base_name)),
-                os.path.abspath(os.path.join(settings.MEDIA_ROOT, "documents", base_name)),
-                os.path.abspath(os.path.join(settings.BASE_DIR, "documents", base_name)),
-                os.path.abspath(os.path.join(settings.MEDIA_ROOT, "doc_templates", base_name)),
-                os.path.abspath(os.path.join(settings.BASE_DIR, "doc_templates", base_name)),
-                os.path.abspath(os.path.join(settings.MEDIA_ROOT, "outlines", base_name)),
-                os.path.abspath(os.path.join(settings.BASE_DIR, "outlines", base_name)),
-                os.path.abspath(os.path.join(settings.MEDIA_ROOT, "task_deliverables", base_name)),
-                os.path.abspath(os.path.join(settings.BASE_DIR, "media", "task_deliverables", base_name)),
-                os.path.abspath(os.path.join(settings.BASE_DIR, "task_deliverables", base_name)),
+                (os.path.abspath(os.path.join(media_root, safe_rel_path)), media_root),
             ]
-            for cand in candidate_paths:
+            if safe_rel_path.startswith("doc_templates/"):
+                templates_root = os.path.abspath(os.path.join(str(settings.BASE_DIR), "doc_templates"))
+                candidate_paths.append((os.path.abspath(os.path.join(templates_root, base_name)), templates_root))
+            for cand, root in candidate_paths:
+                try:
+                    if os.path.commonpath([cand, root]) != root:
+                        continue
+                except ValueError:
+                    continue
                 if os.path.exists(cand) and os.path.isfile(cand):
                     try:
                         found_file_handle = open(cand, "rb")

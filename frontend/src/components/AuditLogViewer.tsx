@@ -1,4 +1,4 @@
-import { notify } from '../utils/notify';
+import { notify, getErrorMessage } from '../utils/notify';
 import React, { useState, useEffect, useCallback } from 'react';
 import { apiService } from '../services/api';
 import type { AuditLog, AuditLogStats } from '../types';
@@ -67,8 +67,7 @@ const AuditLogViewer: React.FC<AuditLogViewerProps> = ({ groupId, showStats = tr
       setCurrentPage(page);
       setError(null);
     } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to load audit logs';
-      setError(errorMessage);
+      setError(getErrorMessage(err, 'Không thể tải nhật ký hoạt động.'));
       console.error('Failed to fetch audit logs:', err);
     } finally {
       setLoading(false);
@@ -122,8 +121,7 @@ const AuditLogViewer: React.FC<AuditLogViewerProps> = ({ groupId, showStats = tr
       window.URL.revokeObjectURL(url);
     } catch (err: unknown) {
       console.error('Export audit logs failed:', err);
-      const errorMessage = err instanceof Error ? err.message : 'Xuất dữ liệu thất bại';
-      notify.error('Không thể xuất file audit log: ' + errorMessage);
+      notify.error('Không thể xuất file audit log: ' + getErrorMessage(err, 'Xuất dữ liệu thất bại'));
     } finally {
       setExporting(false);
     }
