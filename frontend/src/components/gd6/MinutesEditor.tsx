@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getMinutes, putMinutes } from '../../services/gd6Api';
 import type { Gd6Minutes } from '../../types/gd6';
-import { notify, getErrorMessage, confirmDialog } from '../../utils/notify';
+import { notify, notifyError } from '../../utils/notify';
 
 interface MinutesEditorProps {
   projectId: number;
@@ -33,30 +33,23 @@ export const MinutesEditor: React.FC<MinutesEditorProps> = ({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const originalRef = useRef<string>(
-    JSON.stringify({ questions: '', answers: '', conclusion: '' })
-  );
+  const originalRef = useRef<string>('');
 
   useEffect(() => {
     setLoading(true);
     getMinutes(projectId)
       .then((data) => {
         setMinutes(data);
-        originalRef.current = JSON.stringify({
-          questions: data.questions ?? '',
-          answers: data.answers ?? '',
-          conclusion: data.conclusion ?? '',
-        });
+        originalRef.current = JSON.stringify(data);
         setLoading(false);
       })
       .catch((err) => {
         // 404 means no minutes yet – start with blank fields
         const status = err?.response?.status;
         if (status === 404) {
-          originalRef.current = JSON.stringify({ questions: '', answers: '', conclusion: '' });
           setLoading(false);
         } else {
-          setError(getErrorMessage(err, 'Không thể tải biên bản.'));
+          setError(err?.response?.data?.detail || err?.message || 'Không thể tải biên bản.');
           setLoading(false);
         }
       });
@@ -85,65 +78,31 @@ export const MinutesEditor: React.FC<MinutesEditorProps> = ({
         conclusion: minutes.conclusion,
       });
       setMinutes(saved);
-      originalRef.current = JSON.stringify({
-        questions: saved.questions ?? '',
-        answers: saved.answers ?? '',
-        conclusion: saved.conclusion ?? '',
-      });
+      originalRef.current = JSON.stringify(saved);
       notify.success('Đã lưu biên bản bảo vệ!');
     } catch (err: any) {
-      const msg = getErrorMessage(err, 'Lỗi lưu biên bản.');
+      const msg = err?.response?.data?.detail || err?.response?.data?.error || err?.message || 'Lỗi lưu biên bản.';
       setError(msg);
-      notify.error(`Lỗi lưu biên bản: ${msg}`);
+      notifyError('Lỗi lưu biên bản', err);
     } finally {
       setSaving(false);
     }
   };
 
-  const closingConfirmRef = useRef(false);
-  const handleCloseRef = useRef<() => void>(() => {});
-
-  const handleClose = async () => {
+  const handleClose = () => {
     if (isDirty && canEdit) {
-      if (closingConfirmRef.current) return;
-      closingConfirmRef.current = true;
-      const ok = await confirmDialog('Bạn có thay đổi biên bản chưa lưu. Đóng mà không lưu?', {
-        title: 'Chưa lưu biên bản bảo vệ',
-        confirmText: 'Đóng không lưu',
-        cancelText: 'Tiếp tục soạn',
-        danger: true,
-      });
-      closingConfirmRef.current = false;
-      if (!ok) return;
+      if (!window.confirm('Bạn có thay đổi biên bản chưa lưu. Đóng mà không lưu?')) return;
     }
     onClose();
   };
 
-  handleCloseRef.current = () => {
-    void handleClose();
-  };
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' || event.key === 'Esc') {
-        event.preventDefault();
-        handleCloseRef.current();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
   return (
     <div
-      className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-[1200]"
+      className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50"
       onClick={handleClose}
     >
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Biên bản bảo vệ - ${studentName}`}
-        className="utc-live-surface p-6 rounded-xl max-w-2xl w-full shadow-2xl space-y-4 max-h-[90dvh] flex flex-col"
+        className="utc-live-surface p-6 rounded-xl max-w-2xl w-full shadow-2xl space-y-4 max-h-[90vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between border-b border-slate-200 dark:border-slate-800 pb-3 flex-shrink-0">
@@ -163,7 +122,6 @@ export const MinutesEditor: React.FC<MinutesEditorProps> = ({
           <button
             type="button"
             onClick={handleClose}
-            aria-label="Đóng biên bản bảo vệ"
             className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 text-sm px-2 py-1 ml-2 flex-shrink-0"
           >
             ✕

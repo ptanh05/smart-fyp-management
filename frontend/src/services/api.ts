@@ -193,7 +193,7 @@ class ApiService {
             localStorage.removeItem('user_type');
             if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
               sessionStorage.setItem('session_expired', '1');
-              window.dispatchEvent(new CustomEvent('auth:session-expired'));
+              window.location.href = '/login';
             }
             return Promise.reject(refreshError);
           } finally {
@@ -663,11 +663,9 @@ class ApiService {
     } else {
       targetUrl += '?preview=1';
     }
-    const requestConfig: { responseType: 'blob'; baseURL?: string } = { responseType: 'blob' };
-    if (targetUrl.startsWith('/')) {
-      requestConfig.baseURL = '';
-    }
-    const response = await this.api.get(targetUrl, requestConfig);
+    const response = await this.api.get(targetUrl, {
+      responseType: 'blob',
+    });
     return response.data;
   }
 
@@ -682,7 +680,7 @@ class ApiService {
         params: { file_path: filePath.replace(/^\//, '') },
       });
       const signedUrl = response.data.signed_url;
-      return normalizeMediaUrl(signedUrl);
+      return signedUrl.startsWith('http') ? signedUrl : `${window.location.origin}${signedUrl}`;
     } catch (error) {
       console.error('Failed to get signed media URL:', error);
       return filePath;
@@ -981,11 +979,9 @@ class ApiService {
     try {
       // Use this.api with responseType: 'blob' so request interceptor attaches Authorization: Bearer
       // and response interceptor automatically handles 401 token refresh!
-      const requestConfig: { responseType: 'blob'; baseURL?: string } = { responseType: 'blob' };
-      if (targetUrl.startsWith('/')) {
-        requestConfig.baseURL = '';
-      }
-      const response = await this.api.get(targetUrl, requestConfig);
+      const response = await this.api.get(targetUrl, {
+        responseType: 'blob',
+      });
 
       // Extract filename from Content-Disposition header if available
       let resolvedFileName = fileName;
@@ -1017,7 +1013,7 @@ class ApiService {
       a.download = resolvedFileName;
       document.body.appendChild(a);
       a.click();
-      setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
+      window.URL.revokeObjectURL(blobUrl);
       document.body.removeChild(a);
     } catch (err: any) {
       let errorMessage = 'Không thể tải tệp tin. Vui lòng thử lại sau.';
@@ -1041,9 +1037,7 @@ class ApiService {
       } else if (err.message) {
         errorMessage = err.message;
       }
-      const wrappedErr = new Error(errorMessage) as Error & { userMessage?: string };
-      wrappedErr.userMessage = errorMessage;
-      throw wrappedErr;
+      throw new Error(errorMessage);
     }
   }
 
@@ -1573,12 +1567,8 @@ class ApiService {
     return response.data;
   }
 
-  async getRubrics(params?: { role?: string; evaluator_role?: string; batch_id?: number }): Promise<any[]> {
-    const query: Record<string, string | number> = {};
-    const resolvedRole = params?.role || params?.evaluator_role;
-    if (resolvedRole) query.role = resolvedRole;
-    if (params?.batch_id !== undefined) query.batch_id = params.batch_id;
-    const response = await this.api.get('/rubrics/', { params: query });
+  async getRubrics(params?: { evaluator_role?: string; batch_id?: number }): Promise<any[]> {
+    const response = await this.api.get('/rubrics/', { params });
     return response.data;
   }
 

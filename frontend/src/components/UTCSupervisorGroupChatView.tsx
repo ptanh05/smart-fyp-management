@@ -1,4 +1,4 @@
-import { notify, notifyError, getErrorMessage, confirmDialog } from '../utils/notify';
+import { notifyError, confirmDialog } from '../utils/notify';
 import { formatFullName } from '../utils/nameHelper';
 import React, { useState, useEffect, useRef } from 'react';
 import { apiService } from '../services/api';
@@ -26,12 +26,18 @@ export const UTCSupervisorGroupChatView: React.FC<UTCSupervisorGroupChatViewProp
   // Advanced features states
   const [replyingTo, setReplyingTo] = useState<any | null>(null);
   const [activeEmojiPickerId, setActiveEmojiPickerId] = useState<number | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatInputRef = useRef<HTMLTextAreaElement>(null);
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const showToast = (text: string) => {
+    setToastMessage(text);
+    setTimeout(() => setToastMessage(null), 2500);
+  };
 
   const scrollToBottom = (smooth = true) => {
     messagesEndRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
@@ -56,7 +62,7 @@ export const UTCSupervisorGroupChatView: React.FC<UTCSupervisorGroupChatViewProp
       setErrorMsg(null);
     } catch (err: any) {
       console.error('Lỗi tải nhóm đồ án GVHD:', err);
-      setErrorMsg(getErrorMessage(err, 'Chưa tải được thông tin nhóm.'));
+      setErrorMsg(err.response?.data?.message || err.message || 'Chưa tải được thông tin nhóm.');
     } finally {
       if (isInitial) setLoading(false);
     }
@@ -146,7 +152,7 @@ export const UTCSupervisorGroupChatView: React.FC<UTCSupervisorGroupChatViewProp
     try {
       await apiService.deleteSupervisorGroupMessage(msgId);
       setMessages((prev) => prev.filter((m) => m.id !== msgId));
-      notify.success('Đã xóa tin nhắn.');
+      showToast('Đã xóa tin nhắn.');
     } catch (err: any) {
       notifyError('Lỗi xóa tin nhắn', err);
     }
@@ -158,11 +164,11 @@ export const UTCSupervisorGroupChatView: React.FC<UTCSupervisorGroupChatViewProp
     e.stopPropagation();
     try {
       setDownloadingId(msgId);
-      notify.info('Đang tải tệp xuống thiết bị...');
+      showToast('Đang tải tệp xuống thiết bị...');
       await apiService.downloadFile(fileUrl, fileName);
-      notify.success('Đã tải tệp xuống thành công!');
+      showToast('Đã tải tệp xuống thành công!');
     } catch (err: any) {
-      notifyError('Lỗi tải tệp', err);
+      showToast('Lỗi tải tệp: ' + (err.message || 'Không thể tải tệp'));
     } finally {
       setDownloadingId(null);
     }
@@ -185,9 +191,9 @@ export const UTCSupervisorGroupChatView: React.FC<UTCSupervisorGroupChatViewProp
   const handleCopyMessage = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      notify.success('Đã sao chép nội dung tin nhắn!');
+      showToast('📋 Đã sao chép nội dung tin nhắn!');
     } catch (err) {
-      notify.error('Không thể sao chép văn bản');
+      showToast('Không thể sao chép văn bản');
     }
   };
 
@@ -204,7 +210,7 @@ export const UTCSupervisorGroupChatView: React.FC<UTCSupervisorGroupChatViewProp
       setMessages((prev) =>
         prev.map((m) => (m.id === msgId ? { ...m, is_pinned: res.is_pinned } : m))
       );
-      notify.success(res.is_pinned ? 'Đã ghim tin nhắn lên đầu nhóm!' : 'Đã bỏ ghim tin nhắn.');
+      showToast(res.is_pinned ? '📌 Đã ghim tin nhắn lên đầu nhóm!' : 'Đã bỏ ghim tin nhắn.');
     } catch (err: any) {
       notifyError('Lỗi ghim tin nhắn', err);
     }
@@ -253,6 +259,13 @@ export const UTCSupervisorGroupChatView: React.FC<UTCSupervisorGroupChatViewProp
 
   return (
     <div className="utc-group-chat-container">
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="utc-chat-toast">
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
       {/* 1. Header Overview Card */}
       <div className="utc-group-header-card">
         <div className="utc-group-header-main">
@@ -662,20 +675,10 @@ export const UTCSupervisorGroupChatView: React.FC<UTCSupervisorGroupChatViewProp
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.rar,.png,.jpg,.jpeg,.txt"
                   onChange={(e) => {
-                    const file = e.target.files?.[0] || null;
-                    if (!file) {
-                      setSelectedFile(null);
-                      return;
+                    if (e.target.files && e.target.files[0]) {
+                      setSelectedFile(e.target.files[0]);
                     }
-                    if (file.size > 25 * 1024 * 1024) {
-                      notify.warning('Tệp đính kèm không được vượt quá 25MB.');
-                      e.target.value = '';
-                      setSelectedFile(null);
-                      return;
-                    }
-                    setSelectedFile(file);
                   }}
                   style={{ display: 'none' }}
                 />

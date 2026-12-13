@@ -65,7 +65,6 @@ const SupervisorRequestsList: React.FC<SupervisorRequestsListProps> = ({
   // Supervisor view: Shows requests from students to this supervisor
   if (viewType === 'supervisor') {
     return (
-      <div className="table-container">
       <table className="m-stagger table">
         <thead>
           <tr>
@@ -146,13 +145,11 @@ const SupervisorRequestsList: React.FC<SupervisorRequestsListProps> = ({
           })}
         </tbody>
       </table>
-      </div>
     );
   }
 
   // Student view: Shows requests from this student to supervisors
   return (
-    <div className="table-container">
     <table className="m-stagger table">
       <thead>
         <tr>
@@ -189,7 +186,6 @@ const SupervisorRequestsList: React.FC<SupervisorRequestsListProps> = ({
         ))}
       </tbody>
     </table>
-    </div>
   );
 };
 

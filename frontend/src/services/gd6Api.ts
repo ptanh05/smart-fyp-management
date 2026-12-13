@@ -7,7 +7,7 @@
  * getErrorMessage from utils/notify which already handles this convention).
  */
 
-import { apiClient } from './api';
+import { apiClient, API_BASE_URL as API_BASE } from './api';
 import type {
   Gd6Minutes,
   Gd6ScoreHistoryResponse,
@@ -38,7 +38,7 @@ export async function setProjectOutcome(
   body: SetOutcomeBody
 ): Promise<SetOutcomeResponse> {
   const res = await apiClient.post<SetOutcomeResponse>(
-    `/council/projects/${projectId}/outcome/`,
+    `${API_BASE}/council/projects/${projectId}/outcome/`,
     body
   );
   return res.data;
@@ -48,7 +48,7 @@ export async function setProjectOutcome(
 
 export async function getMinutes(projectId: number): Promise<Gd6Minutes> {
   const res = await apiClient.get<Gd6Minutes>(
-    `/council/projects/${projectId}/minutes/`
+    `${API_BASE}/council/projects/${projectId}/minutes/`
   );
   return res.data;
 }
@@ -58,7 +58,7 @@ export async function putMinutes(
   body: { questions: string; answers: string; conclusion: string }
 ): Promise<Gd6Minutes> {
   const res = await apiClient.put<Gd6Minutes>(
-    `/council/projects/${projectId}/minutes/`,
+    `${API_BASE}/council/projects/${projectId}/minutes/`,
     body
   );
   return res.data;
@@ -75,7 +75,7 @@ export async function reorderProjects(
   councilId: number,
   projectIds: number[]
 ): Promise<ReorderResponse> {
-  const res = await apiClient.post<ReorderResponse>('/council/reorder/', {
+  const res = await apiClient.post<ReorderResponse>(`${API_BASE}/council/reorder/`, {
     council_id: councilId,
     project_ids: projectIds,
   });
@@ -86,7 +86,7 @@ export async function reorderProjects(
 
 export async function getScoreHistory(projectId: number): Promise<Gd6ScoreHistoryResponse> {
   const res = await apiClient.get<Gd6ScoreHistoryResponse>(
-    `/council/projects/${projectId}/score-history/`
+    `${API_BASE}/council/projects/${projectId}/score-history/`
   );
   return res.data;
 }
@@ -94,12 +94,12 @@ export async function getScoreHistory(projectId: number): Promise<Gd6ScoreHistor
 // ---- Student: Revision -----------------------------------------------------
 
 export async function getStudentRevision(): Promise<Gd6RevisionStatus> {
-  const res = await apiClient.get<Gd6RevisionStatus>('/student/revision/');
+  const res = await apiClient.get<Gd6RevisionStatus>(`${API_BASE}/student/revision/`);
   return res.data;
 }
 
 export async function submitStudentRevision(note: string): Promise<Gd6RevisionStatus> {
-  const res = await apiClient.post<Gd6RevisionStatus>('/student/revision/', {
+  const res = await apiClient.post<Gd6RevisionStatus>(`${API_BASE}/student/revision/`, {
     revision_note: note,
   });
   return res.data;
@@ -117,7 +117,7 @@ export async function approveRevision(
   body: ApproveRevisionBody
 ): Promise<{ message: string }> {
   const res = await apiClient.post<{ message: string }>(
-    `/supervisor/projects/${projectId}/approve-revision/`,
+    `${API_BASE}/supervisor/projects/${projectId}/approve-revision/`,
     body
   );
   return res.data;
@@ -126,7 +126,7 @@ export async function approveRevision(
 // ---- Student: Appeals ------------------------------------------------------
 
 export async function getStudentAppeals(): Promise<{ items: Gd6Appeal[] }> {
-  const res = await apiClient.get<{ items: Gd6Appeal[] }>('/student/appeals/');
+  const res = await apiClient.get<{ items: Gd6Appeal[] }>(`${API_BASE}/student/appeals/`);
   return res.data;
 }
 
@@ -136,6 +136,6 @@ export interface SubmitAppealBody {
 }
 
 export async function submitStudentAppeal(body: SubmitAppealBody): Promise<Gd6Appeal> {
-  const res = await apiClient.post<Gd6Appeal>('/student/appeals/', body);
+  const res = await apiClient.post<Gd6Appeal>(`${API_BASE}/student/appeals/`, body);
   return res.data;
 }

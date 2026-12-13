@@ -1,4 +1,4 @@
-import { notify, notifyError } from '../utils/notify';
+import { notify } from '../utils/notify';
 import React, { useState, useEffect } from 'react';
 import { apiService } from '../services/api';
 
@@ -114,14 +114,15 @@ const TemplatesList: React.FC<TemplatesListProps> = ({ templateType }) => {
   };
 
   const downloadTemplate = (fileUrl: string, fileName: string) => {
+    // Extract filename from URL if it's a full path
+    // fileUrl might be like "doc_templates/filename.pdf" or just "filename.pdf"
     let filename = fileUrl;
     if (fileUrl.includes('/')) {
       filename = fileUrl.split('/').pop() || fileName;
     }
-    const downloadUrl = `/doc_templates/${encodeURIComponent(filename)}`;
-    void apiService.downloadFile(downloadUrl, fileName).catch((err) => {
-      notifyError('Không thể tải biểu mẫu', err);
-    });
+    // Create download link - templates are stored in doc_templates/
+    const downloadUrl = `/app/doc_templates/${filename}`;
+    window.open(downloadUrl, '_blank');
   };
 
   const semesters = [
@@ -173,7 +174,6 @@ const TemplatesList: React.FC<TemplatesListProps> = ({ templateType }) => {
           ) : templates.length === 0 ? (
             <div className="empty-state">No templates uploaded yet for this semester</div>
           ) : (
-            <div className="table-container">
             <table className="m-stagger table">
               <thead>
                 <tr>
@@ -201,7 +201,6 @@ const TemplatesList: React.FC<TemplatesListProps> = ({ templateType }) => {
                 ))}
               </tbody>
             </table>
-            </div>
           )}
         </>
       )}

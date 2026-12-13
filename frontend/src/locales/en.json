@@ -66,8 +66,7 @@
     "emailPlaceholder": "Enter UTC email (e.g. gvdemo@utc.edu.vn)",
     "submit": "SIGN IN",
     "loggingIn": "SIGNING IN...",
-    "loginFailed": "Login failed. Please check your credentials.",
-    "throttled": "Too many failed login attempts. Please try again later."
+    "loginFailed": "Login failed. Please check your credentials."
   },
   "profile": {
     "title": "Profile & Academic Information",
@@ -95,8 +94,7 @@
     "printUTCSheet": "Print UTC Defense Sheet / Minutes",
     "exportReport": "Export Excel Grade Report",
     "timelineTitle": "UTC FYP Milestone Timeline",
-    "facultyAnalytics": "FIT UTC Department Project Analytics",
-    "broadcastAnnouncement": "Send Announcement"
+    "facultyAnalytics": "FIT UTC Department Project Analytics"
   },
   "analytics": {
     "title": "Dashboard Analytics",

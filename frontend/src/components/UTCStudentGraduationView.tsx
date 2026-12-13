@@ -19,6 +19,7 @@ import { formatDateVN, getTodayDateStr } from '../utils/dateUtils';
 import { isValidEmail, validatePhoneNumber, cleanPhoneNumber } from '../utils/validation';
 import './UTCStudentGraduationView.css';
 
+import { API_BASE_URL as API_BASE } from '../services/api';
 import { SubmissionVersionsPanel, TopicSimilarityHint } from './FeatureExtensions';
 import DocumentViewerModal from './DocumentViewerModal';
 
@@ -52,38 +53,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerUrl, setViewerUrl] = useState('');
   const [viewerTitle, setViewerTitle] = useState('');
-  const outlineFileInputRef = useRef<HTMLInputElement | null>(null);
-  const weekFileInputRef = useRef<HTMLInputElement | null>(null);
-  const deliverableFileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const MAX_UPLOAD_SIZE_BYTES = 25 * 1024 * 1024;
-  const handleValidatedFileSelect = (
-    file: File | null,
-    inputEl: HTMLInputElement | null,
-    setter: (f: File | null) => void,
-    allowedExtensions?: string[]
-  ) => {
-    if (!file) {
-      setter(null);
-      return;
-    }
-    if (allowedExtensions && allowedExtensions.length > 0) {
-      const ext = file.name.split('.').pop()?.toLowerCase() || '';
-      if (!allowedExtensions.includes(ext)) {
-        notify.warning(`Định dạng tệp không được hỗ trợ. Vui lòng chọn tệp: ${allowedExtensions.map((e) => `.${e}`).join(', ')}.`);
-        if (inputEl) inputEl.value = '';
-        setter(null);
-        return;
-      }
-    }
-    if (file.size > MAX_UPLOAD_SIZE_BYTES) {
-      notify.warning('Tệp tải lên không được vượt quá 25MB.');
-      if (inputEl) inputEl.value = '';
-      setter(null);
-      return;
-    }
-    setter(file);
-  };
 
   const handleOpenViewer = (url: string, title?: string) => {
     if (!url) {
@@ -296,11 +265,11 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
     try {
       setLoading(true);
       const [surveyRes, projRes, weeklyRes, logsRes, tasksRes, deferralRes] = await Promise.all([
-        apiClient.get('/student/survey/', { headers: getHeaders() }).catch(() => null),
-        apiClient.get('/student/graduation-project/', { headers: getHeaders() }).catch(() => null),
-        apiClient.get('/student/weekly-reports/', { headers: getHeaders() }).catch(() => null),
-        apiClient.get('/student/supervision-logs/', { headers: getHeaders() }).catch(() => null),
-        apiClient.get('/student/tasks/', { headers: getHeaders() }).catch(() => null),
+        apiClient.get(`${API_BASE}/student/survey/`, { headers: getHeaders() }).catch(() => null),
+        apiClient.get(`${API_BASE}/student/graduation-project/`, { headers: getHeaders() }).catch(() => null),
+        apiClient.get(`${API_BASE}/student/weekly-reports/`, { headers: getHeaders() }).catch(() => null),
+        apiClient.get(`${API_BASE}/student/supervision-logs/`, { headers: getHeaders() }).catch(() => null),
+        apiClient.get(`${API_BASE}/student/tasks/`, { headers: getHeaders() }).catch(() => null),
         apiService.getStudentDeferralRequests().catch(() => []),
       ]);
 
@@ -369,13 +338,13 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
     try {
       setSavingTaskNote(true);
       await apiClient.patch(
-        `/student/tasks/${selectedTaskForNotes.id}/complete/`,
+        `${API_BASE}/student/tasks/${selectedTaskForNotes.id}/complete/`,
         { student_notes: studentNotesInput },
         { headers: getHeaders() }
       );
       notify.success('Đã lưu ghi chú tiến độ nhiệm vụ thành công!');
       setSelectedTaskForNotes(null);
-      const refreshTasks = await apiClient.get('/student/tasks/', { headers: getHeaders() }).catch(() => null);
+      const refreshTasks = await apiClient.get(`${API_BASE}/student/tasks/`, { headers: getHeaders() }).catch(() => null);
       if (refreshTasks?.data) setTasksData(refreshTasks.data);
     } catch (err: any) {
       notifyError('Lỗi lưu ghi chú', err);
@@ -409,7 +378,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
     try {
       setSurveySaving(true);
       const res = await apiClient.post(
-        '/student/survey/',
+        `${API_BASE}/student/survey/`,
         {
           is_interning: isInterning,
           company_name: companyName,
@@ -433,7 +402,16 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
       }
       fetchData();
     } catch (err: any) {
-      notifyError('Lỗi lưu khảo sát', err);
+      const msg =
+        err.response?.data?.phone_number?.[0] ||
+        err.response?.data?.email?.[0] ||
+        err.response?.data?.error ||
+        err.response?.data?.detail ||
+        err.response?.data?.preference_1?.[0] ||
+        err.response?.data?.company_name?.[0] ||
+        JSON.stringify(err.response?.data) ||
+        err.message;
+      notify.error('Lỗi: ' + msg);
     } finally {
       setSurveySaving(false);
     }
@@ -451,7 +429,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
       document.body.appendChild(link);
       link.click();
       link.remove();
-      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      window.URL.revokeObjectURL(url);
     } catch (err: any) {
       notifyError('Lỗi xuất PDF đề cương', err);
     } finally {
@@ -481,10 +459,9 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
       notify.success('Đã nộp kết quả thực hiện nhiệm vụ thành công! Đang chờ GVHD đánh giá.');
       setSelectedTaskForDeliverable(null);
       setDeliverableFile(null);
-      if (deliverableFileInputRef.current) deliverableFileInputRef.current.value = '';
       setDeliverableUrl('');
       setDeliverableNotes('');
-      const refreshTasks = await apiClient.get('/student/tasks/', { headers: getHeaders() }).catch(() => null);
+      const refreshTasks = await apiClient.get(`${API_BASE}/student/tasks/`, { headers: getHeaders() }).catch(() => null);
       if (refreshTasks?.data) setTasksData(refreshTasks.data);
     } catch (err: any) {
       notifyError('Lỗi nộp sản phẩm', err);
@@ -536,12 +513,10 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
         fd.append('outline_file', outlineFile);
       }
 
-      await apiClient.post('/student/outline/submit/', fd, {
+      await apiClient.post(`${API_BASE}/student/outline/submit/`, fd, {
         headers: { ...getHeaders(), 'Content-Type': 'multipart/form-data' },
       });
       notify.success('Nộp đề cương thành công! Đề cương đã được gửi đến Giảng viên hướng dẫn xem xét & duyệt.');
-      setOutlineFile(null);
-      if (outlineFileInputRef.current) outlineFileInputRef.current.value = '';
       fetchData();
     } catch (err: any) {
       notifyError('Lỗi nộp đề cương', err);
@@ -568,7 +543,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
         fd.append('attached_file', weekFile);
       }
 
-      await apiClient.post('/student/weekly-reports/', fd, {
+      await apiClient.post(`${API_BASE}/student/weekly-reports/`, fd, {
         headers: { ...getHeaders(), 'Content-Type': 'multipart/form-data' },
       });
       notify.success(`Đã nộp báo cáo tiến độ Tuần ${selectedWeek} thành công!`);
@@ -576,10 +551,17 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
       setWeekTasks('');
       setWeekGit('');
       setWeekFile(null);
-      if (weekFileInputRef.current) weekFileInputRef.current.value = '';
       fetchData();
     } catch (err: any) {
-      notifyError('Lỗi nộp báo cáo', err);
+      const errorData = err.response?.data;
+      const errorMessage =
+        errorData?.detail ||
+        errorData?.message ||
+        errorData?.summary_content?.[0] ||
+        errorData?.week_number?.[0] ||
+        err.message ||
+        'Không thể nộp báo cáo tuần.';
+      notify.error('Lỗi nộp báo cáo: ' + errorMessage);
     } finally {
       setReportSubmitting(false);
     }
@@ -663,6 +645,12 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
           </button>
         </div>
       )}
+
+      <fieldset
+        disabled={isStageReadOnly}
+        aria-label={isStageReadOnly ? `Giai đoạn ${activeStageNumber} ở chế độ chỉ xem` : undefined}
+        style={{ border: 0, margin: 0, padding: 0, minWidth: 0, width: '100%' }}
+      >
 
       {/* Tab 1: Project Overview */}
       {activeTab === 'project' && (
@@ -1020,11 +1008,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
               </div>
             </div>
           ) : (
-          <fieldset
-            disabled={isStageReadOnly}
-            aria-label={isStageReadOnly ? `Giai đoạn ${activeStageNumber} ở chế độ chỉ xem` : undefined}
-            style={{ border: 0, margin: 0, padding: 0, minWidth: 0, width: '100%' }}
-          >
           <form onSubmit={handleSaveSurvey} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div>
@@ -1313,7 +1296,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
               </button>
             </div>
           </form>
-          </fieldset>
           )}
         </div>
       )}
@@ -1463,7 +1445,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                       <button
                         type="button"
                         className="utc-outline-action"
-                        onClick={() => void apiService.downloadFile(submittedOutlineUrl, submittedOutlineFileName).catch((err) => notifyError('Không thể tải đề cương', err))}
+                        onClick={() => apiService.downloadFile(submittedOutlineUrl, submittedOutlineFileName)}
                       >
                         ⬇ Tải xuống
                       </button>
@@ -1539,11 +1521,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                 </div>
               )}
 
-              <fieldset
-                disabled={isStageReadOnly}
-                aria-label={isStageReadOnly ? `Giai đoạn ${activeStageNumber} ở chế độ chỉ xem` : undefined}
-                style={{ border: 0, margin: 0, padding: 0, minWidth: 0, width: '100%' }}
-              >
               <form onSubmit={handleSubmitOutline} className="space-y-4 text-xs">
                 <div>
                   <label className="block text-slate-300 font-medium mb-1">Tên đề tài tiếng Việt (*)</label>
@@ -1572,10 +1549,9 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                 <div>
                   <label className="block text-slate-300 font-medium mb-1">File Đề cương PDF (Tối đa 25MB)</label>
                   <input
-                    ref={outlineFileInputRef}
                     type="file"
                     accept=".pdf"
-                    onChange={(e) => handleValidatedFileSelect(e.target.files?.[0] || null, e.target, setOutlineFile, ['pdf'])}
+                    onChange={(e) => setOutlineFile(e.target.files?.[0] || null)}
                     className="utc-form-input file:mr-4 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-500"
                   />
                   <p className="text-[11px] text-slate-400 mt-1">Định dạng chấp nhận: PDF (.pdf), dung lượng tối đa 25MB.</p>
@@ -1598,7 +1574,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                   </button>
                 </div>
               </form>
-              </fieldset>
             </div>
           )}
         </div>
@@ -1627,11 +1602,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                 <span>Nộp Báo cáo Tuần</span>
               </h3>
             </div>
-            <fieldset
-              disabled={isStageReadOnly}
-              aria-label={isStageReadOnly ? `Giai đoạn ${activeStageNumber} ở chế độ chỉ xem` : undefined}
-              style={{ border: 0, margin: 0, padding: 0, minWidth: 0, width: '100%' }}
-            >
             <form onSubmit={handleSubmitWeeklyReport} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1">Chọn tuần (1 đến 15)</label>
@@ -1685,10 +1655,8 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1">Đính kèm file bản nháp của dự án (nếu có)</label>
                 <input
-                  ref={weekFileInputRef}
                   type="file"
-                  accept=".pdf,.doc,.docx,.zip,.rar,.png,.jpg"
-                  onChange={(e) => handleValidatedFileSelect(e.target.files?.[0] || null, e.target, setWeekFile, ['pdf', 'doc', 'docx', 'zip', 'rar', 'png', 'jpg'])}
+                  onChange={(e) => setWeekFile(e.target.files?.[0] || null)}
                   className="utc-form-input file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-xs file:bg-blue-50 file:text-[#2D469E] file:font-semibold"
                 />
               </div>
@@ -1703,7 +1671,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                 <span>{reportSubmitting ? <><span className="m-spinner" aria-hidden="true" /> Đang nộp...</> : `Nộp Báo cáo Tuần ${selectedWeek}`}</span>
               </button>
             </form>
-            </fieldset>
           </div>
 
           {/* List of submitted reports */}
@@ -1973,13 +1940,9 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                               <span className="utc-task-deliverable-title font-semibold">📦 Sản phẩm / Báo cáo kết quả:</span>
                               <div className="flex flex-wrap items-center gap-3">
                                 {task.deliverable_file && (
-                                  <button
-                                    type="button"
-                                    onClick={() => void apiService.downloadFile(task.deliverable_file).catch((err) => notifyError('Không thể tải tệp đính kèm', err))}
-                                    className="utc-task-deliverable-link bg-transparent border-0 p-0 cursor-pointer"
-                                  >
-                                    📎 Tải file đính kèm
-                                  </button>
+                                  <a href={task.deliverable_file} target="_blank" rel="noreferrer" className="utc-task-deliverable-link">
+                                    File đính kèm ↗
+                                  </a>
                                 )}
                                 {task.deliverable_url && (
                                   <a href={safeExternalUrl(task.deliverable_url)} target="_blank" rel="noreferrer" className="utc-task-deliverable-link">
@@ -2036,7 +1999,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                           <>
                             <button
                               type="button"
-                              disabled={isStageReadOnly}
                               onClick={() => {
                                 setSelectedTaskForDeliverable(task);
                                 setDeliverableFile(null);
@@ -2050,7 +2012,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                             </button>
                             <button
                               type="button"
-                              disabled={isStageReadOnly}
                               onClick={() => handleOpenNotesModal(task)}
                               className="utc-btn utc-btn-task-note"
                             >
@@ -2118,7 +2079,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                               {(entry.file_url || entry.deliverable_url) && (
                                 <div className="utc-task-history-links">
                                   {entry.file_url && (
-                                    <button type="button" onClick={() => void apiService.downloadFile(entry.file_url).catch((err) => notifyError('Không thể tải tệp', err))}>
+                                    <button type="button" onClick={() => apiService.downloadFile(entry.file_url)}>
                                       📎 Tải file của lần nộp này
                                     </button>
                                   )}
@@ -2439,18 +2400,29 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
           )}
 
           {/* Defense outcome, revision & appeals panel (GD6) */}
-          <div className="pt-4 border-t border-slate-200">
-            <StudentDefenseOutcomePanel
-              projectId={projectData?.id ?? projectData?.graduation_project?.id ?? null}
-              projectStatus={projectData?.graduation_project?.status || projectData?.status || null}
-              defenseOutcome={projectData?.graduation_project?.defense_outcome || projectData?.defense_outcome || ''}
-              revisionRequirements={projectData?.graduation_project?.revision_requirements ?? projectData?.revision_requirements ?? ''}
-              revisionDeadline={projectData?.graduation_project?.revision_deadline ?? projectData?.revision_deadline ?? null}
-              onUpdated={fetchData}
-            />
-          </div>
+          {projectData?.graduation_project?.defense_outcome ? (
+            <div className="pt-4 border-t border-slate-200">
+              <h4 className="text-sm font-bold text-slate-900 mb-3">Kết quả & Phúc khảo Bảo vệ</h4>
+              <StudentDefenseOutcomePanel
+                defenseOutcome={projectData.graduation_project.defense_outcome}
+                revisionRequirements={projectData.graduation_project.revision_requirements}
+                revisionDeadline={projectData.graduation_project.revision_deadline}
+              />
+            </div>
+          ) : projectData?.defense_outcome ? (
+            <div className="pt-4 border-t border-slate-200">
+              <h4 className="text-sm font-bold text-slate-900 mb-3">Kết quả & Phúc khảo Bảo vệ</h4>
+              <StudentDefenseOutcomePanel
+                defenseOutcome={projectData.defense_outcome}
+                revisionRequirements={projectData.revision_requirements}
+                revisionDeadline={projectData.revision_deadline}
+              />
+            </div>
+          ) : null}
         </div>
       )}
+
+      </fieldset>
 
       {/* Modal: Ghi chú & Nộp link kết quả nhiệm vụ của sinh viên */}
       {selectedTaskForNotes && (
@@ -2531,10 +2503,8 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                   Đính kèm File sản phẩm (Zip, PDF, Docs, tối đa 25MB):
                 </label>
                 <input
-                  ref={deliverableFileInputRef}
                   type="file"
-                  accept=".pdf,.doc,.docx,.zip,.rar,.png,.jpg"
-                  onChange={(e) => handleValidatedFileSelect(e.target.files?.[0] || null, e.target, setDeliverableFile, ['pdf', 'doc', 'docx', 'zip', 'rar', 'png', 'jpg'])}
+                  onChange={(e) => setDeliverableFile(e.target.files?.[0] || null)}
                   className="w-full text-slate-700 file:mr-2 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:bg-blue-50 file:text-[#2D469E] file:font-semibold"
                 />
               </div>
@@ -2627,13 +2597,9 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
                           </div>
                           <p className="dfr-req-text">{req.reason || req.reason_details}</p>
                           {req.evidence_file && (
-                            <button
-                              type="button"
-                              onClick={() => void apiService.downloadFile(req.evidence_file!).catch((err) => notifyError('Không thể tải minh chứng', err))}
-                              className="dfr-link bg-transparent border-0 p-0 cursor-pointer"
-                            >
-                              📎 Xem minh chứng đính kèm
-                            </button>
+                            <a href={req.evidence_file} target="_blank" rel="noreferrer" className="dfr-link">
+                              📎 Xem minh chứng đính kèm ↗
+                            </a>
                           )}
                           {req.supervisor_feedback && (
                             <div className="dfr-note dfr-note-gv">

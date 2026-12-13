@@ -1,8 +1,7 @@
-/* Banner thông báo cookie — góc dưới bên trái (tránh đè nút Chat AI bên phải), dưới modal/dialog */
+/* Banner thông báo cookie — góc dưới bên phải, dưới modal/dialog */
 .cookie-consent {
   position: fixed;
-  left: 24px;
-  right: auto;
+  right: 24px;
   bottom: 24px;
   z-index: 9990;
   width: min(440px, calc(100% - 48px));
@@ -97,15 +96,17 @@
   background: var(--primary-hover, #0056b3);
 }
 
-/* Mobile: nổi gọn phía trên nút Chat AI ở góc dưới phải, nút xếp dọc full-width */
-@media (max-width: 640px) {
+/* Mobile: trải toàn chiều ngang ở đáy màn hình, nút xếp dọc full-width */
+@media (max-width: 480px) {
   .cookie-consent {
-    left: 12px;
-    right: 12px;
-    bottom: 88px;
-    width: auto;
-    max-height: calc(100dvh - 110px);
-    border-radius: 12px;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    border-radius: 12px 12px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
     padding: 16px;
   }
 

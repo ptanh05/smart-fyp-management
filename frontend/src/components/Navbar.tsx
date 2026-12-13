@@ -192,14 +192,6 @@ const Navbar: React.FC<NavbarProps> = ({ user, onLogout }) => {
             <button
               className="mobile-menu-item mobile-menu-button"
               onClick={() => {
-                toggleLanguage();
-              }}
-            >
-              {i18n.language.startsWith('vi') ? '🇻🇳 Tiếng Việt (VI)' : '🇬🇧 English (EN)'}
-            </button>
-            <button
-              className="mobile-menu-item mobile-menu-button"
-              onClick={() => {
                 toggleTheme();
               }}
             >

@@ -1,21 +1,20 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { useModalGuard } from '../modalHooks';
-import * as notifyModule from '../notify';
 
 describe('useModalGuard', () => {
   let onCloseMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     onCloseMock = vi.fn();
-    vi.spyOn(notifyModule, 'confirmDialog');
+    vi.spyOn(window, 'confirm');
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it('closes immediately on Escape key when form is not dirty', async () => {
+  it('closes immediately on Escape key when form is not dirty', () => {
     renderHook(() =>
       useModalGuard({
         isOpen: true,
@@ -24,16 +23,16 @@ describe('useModalGuard', () => {
       })
     );
 
-    await act(async () => {
+    act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
 
     expect(onCloseMock).toHaveBeenCalledTimes(1);
-    expect(notifyModule.confirmDialog).not.toHaveBeenCalled();
+    expect(window.confirm).not.toHaveBeenCalled();
   });
 
-  it('prompts user via confirmDialog when form is dirty on Escape key, and closes if confirmed', async () => {
-    vi.mocked(notifyModule.confirmDialog).mockResolvedValue(true);
+  it('prompts user when form is dirty on Escape key, and closes if confirmed', () => {
+    vi.mocked(window.confirm).mockReturnValue(true);
 
     renderHook(() =>
       useModalGuard({
@@ -48,15 +47,12 @@ describe('useModalGuard', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
 
-    await waitFor(() => expect(onCloseMock).toHaveBeenCalledTimes(1));
-    expect(notifyModule.confirmDialog).toHaveBeenCalledWith(
-      'Warning: unsaved data',
-      expect.objectContaining({ danger: true })
-    );
+    expect(window.confirm).toHaveBeenCalledWith('Warning: unsaved data');
+    expect(onCloseMock).toHaveBeenCalledTimes(1);
   });
 
-  it('does NOT close when form is dirty on Escape key if user cancels confirmation', async () => {
-    vi.mocked(notifyModule.confirmDialog).mockResolvedValue(false);
+  it('does NOT close when form is dirty on Escape key if user cancels confirmation', () => {
+    vi.mocked(window.confirm).mockReturnValue(false);
 
     renderHook(() =>
       useModalGuard({
@@ -66,11 +62,11 @@ describe('useModalGuard', () => {
       })
     );
 
-    await act(async () => {
+    act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
 
-    expect(notifyModule.confirmDialog).toHaveBeenCalled();
+    expect(window.confirm).toHaveBeenCalled();
     expect(onCloseMock).not.toHaveBeenCalled();
   });
 
@@ -106,8 +102,8 @@ describe('useModalGuard', () => {
     expect(onCloseMock).not.toHaveBeenCalled();
   });
 
-  it('requestClose() respects dirty state and prevents concurrent duplicate dialogs', async () => {
-    vi.mocked(notifyModule.confirmDialog).mockResolvedValue(false);
+  it('requestClose() respects dirty state', () => {
+    vi.mocked(window.confirm).mockReturnValue(false);
 
     const { result } = renderHook(() =>
       useModalGuard({
@@ -117,16 +113,16 @@ describe('useModalGuard', () => {
       })
     );
 
-    await act(async () => {
-      const closed = await result.current.requestClose();
+    act(() => {
+      const closed = result.current.requestClose();
       expect(closed).toBe(false);
     });
 
     expect(onCloseMock).not.toHaveBeenCalled();
 
-    vi.mocked(notifyModule.confirmDialog).mockResolvedValue(true);
-    await act(async () => {
-      const closed = await result.current.requestClose();
+    vi.mocked(window.confirm).mockReturnValue(true);
+    act(() => {
+      const closed = result.current.requestClose();
       expect(closed).toBe(true);
     });
 
