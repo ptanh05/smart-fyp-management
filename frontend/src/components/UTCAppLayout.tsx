@@ -74,26 +74,49 @@ const UTCAppLayout: React.FC<UTCAppLayoutProps> = ({
   // ===== Tiến trình đợt đồ án (6 giai đoạn) =====
   const [batchProgress, setBatchProgress] = useState<BatchProgressData | null>(null);
   const [batchProgressLoading, setBatchProgressLoading] = useState<boolean>(true);
+  const selectedProgressBatchRef = React.useRef<number | null | undefined>(selectedBatchId);
+  selectedProgressBatchRef.current = selectedBatchId;
 
-  const fetchBatchProgress = async () => {
+  const fetchBatchProgress = React.useCallback(async () => {
+    const requestedBatchId = selectedBatchId;
     try {
       setBatchProgressLoading(true);
-      const data = await apiService.getBatchProgress(selectedBatchId);
-      setBatchProgress(data);
+      const data = await apiService.getBatchProgress(requestedBatchId);
+      // A slower response for the previously selected batch must not replace
+      // the progress of the batch the user is currently viewing.
+      if (selectedProgressBatchRef.current === requestedBatchId) {
+        setBatchProgress(data);
+      }
     } catch (err) {
-      console.error('Failed to load batch progress:', err);
-      setBatchProgress(null);
+      if (selectedProgressBatchRef.current === requestedBatchId) {
+        console.error('Failed to load batch progress:', err);
+        setBatchProgress(null);
+      }
     } finally {
-      setBatchProgressLoading(false);
+      if (selectedProgressBatchRef.current === requestedBatchId) {
+        setBatchProgressLoading(false);
+      }
     }
-  };
+  }, [selectedBatchId]);
 
   React.useEffect(() => {
     setBatchProgress(null);
-    fetchBatchProgress();
-    const timer = window.setInterval(fetchBatchProgress, 90000);
-    return () => window.clearInterval(timer);
-  }, [selectedBatchId]);
+    void fetchBatchProgress();
+    // Keep the User Portal on the same refresh cadence as the Admin Portal.
+    const timer = window.setInterval(() => void fetchBatchProgress(), 15000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') void fetchBatchProgress();
+    };
+
+    window.addEventListener('focus', fetchBatchProgress);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', fetchBatchProgress);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [fetchBatchProgress]);
 
   const handleOpenNewsItem = (articleId: string) => {
     const article = UTC_NEWS_DATA.find((item) => item.id === articleId) || null;
