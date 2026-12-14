@@ -164,7 +164,7 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
                     {/* Similarity badge */}
                     {v.similarity_status === 'CHECKED' && v.similarity_score != null && (
                       <span
-                        className={`px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
+                        className={`hidden px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer ${
                           SIM_LEVEL_COLORS[v.similarity_level || 'LOW']
                         }`}
                         onClick={() => setExpandedId(expandedId === v.id ? null : v.id)}
@@ -175,12 +175,12 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
                       </span>
                     )}
                     {v.similarity_status === 'NOT_CHECKED' && (
-                      <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-500">
+                      <span className="hidden text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-500">
                         Chưa kiểm tra
                       </span>
                     )}
                     {v.similarity_status === 'UNSUPPORTED' && (
-                      <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-500">
+                      <span className="hidden text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-500">
                         Không hỗ trợ
                       </span>
                     )}
@@ -201,7 +201,7 @@ export const ProjectDetailPanel: React.FC<ProjectDetailPanelProps> = ({
                     )}
                     {/* Recheck button (supervisor/reviewer only) */}
                     <button
-                      className="text-[11px] py-1 px-2 border border-slate-200 rounded hover:bg-slate-50 text-slate-600 disabled:opacity-50"
+                      className="hidden text-[11px] py-1 px-2 border border-slate-200 rounded hover:bg-slate-50 text-slate-600 disabled:opacity-50"
                       disabled={recheckingId === v.id}
                       onClick={() => handleRecheck(v.id)}
                     >

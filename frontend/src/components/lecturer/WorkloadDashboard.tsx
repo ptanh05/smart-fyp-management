@@ -202,7 +202,7 @@ export const WorkloadDashboard: React.FC<WorkloadDashboardProps> = ({ onSelectPr
                         <div>
                           <span className="text-slate-600">v{item.latest_submission.version_no} – {item.latest_submission.kind}</span>
                           {item.latest_submission.similarity_score != null && (
-                            <span className={`ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                            <span className={`hidden ml-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                               SIM_LEVEL_COLORS[item.latest_submission.similarity_level || 'LOW']
                             }`}>
                               {item.latest_submission.similarity_score.toFixed(1)}%
