@@ -70,6 +70,7 @@ from .serializers.utc_graduation_serializers import (
 )
 from .validators import validate_uploaded_file
 from .concurrency import retry_on_db_lock
+from .media_store import persist_media_file_to_db
 from . import workflow_stages
 
 logger = logging.getLogger(__name__)
@@ -1228,6 +1229,9 @@ class StudentOutlineSubmissionAPIView(APIView):
             review.reviewed_at = None
             review.save()
 
+        if outline_file and getattr(review.outline_file, "name", ""):
+            persist_media_file_to_db(review.outline_file.name, outline_file, content_type="application/pdf")
+
         return Response({
             "message": "Nộp đề cương thành công, hồ sơ đã được gửi đến Giảng viên hướng dẫn để xem xét & duyệt!",
             "project": GraduationProjectDetailSerializer(project).data
@@ -1315,6 +1319,9 @@ class StudentWeeklyReportAPIView(APIView):
             if attached_file:
                 report.attached_file = attached_file
                 report.save(update_fields=["attached_file", "submitted_at"])
+
+        if attached_file and getattr(report.attached_file, "name", ""):
+            persist_media_file_to_db(report.attached_file.name, attached_file)
 
         return Response({
             "message": f"Nộp báo cáo tuần {week_num} thành công!",
@@ -4936,6 +4943,7 @@ class UploadSignedOutlineAPIView(APIView):
         saved_name = default_storage.save(f"outlines/{project.id}_signed.pdf", signed_file)
         project.outline_pdf_path = saved_name
         project.save(update_fields=["outline_pdf_path"])
+        persist_media_file_to_db(saved_name, signed_file, content_type="application/pdf")
         try:
             from .feature_services import create_submission_version
             signed_file.seek(0)
@@ -5173,6 +5181,8 @@ class StudentTaskDeliverableSubmitAPIView(APIView):
 
         task.is_late = is_late
         task.save()
+        if deliverable_file and getattr(task.deliverable_file, "name", ""):
+            persist_media_file_to_db(task.deliverable_file.name, deliverable_file)
 
         submission_number = AuditLog.objects.filter(
             field_name=f"task:{task.id}",
@@ -5766,6 +5776,9 @@ class StudentDeferralRequestAPIView(APIView):
                 project.deferral_status = "REQUESTED"
                 project.deferral_reason = reason
                 project.save(update_fields=["deferral_status", "deferral_reason"])
+
+        if evidence_file and getattr(deferral.evidence_file, "name", ""):
+            persist_media_file_to_db(deferral.evidence_file.name, evidence_file)
 
         # Gửi thông báo cho GVHD và các tài khoản Khoa/Admin để nắm bắt đơn bảo lưu mới
         try:

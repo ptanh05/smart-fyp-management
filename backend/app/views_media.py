@@ -308,6 +308,7 @@ class SecureMediaDownloadView(APIView):
         ]
 
         found_file_handle = None
+        db_content_type = None
         storage_error = None
 
         for key in candidate_storage_keys:
@@ -350,6 +351,14 @@ class SecureMediaDownloadView(APIView):
                     except Exception:
                         pass
 
+        # Shared DB media fallback (persists across Render ephemeral restarts when USE_S3=False)
+        if not found_file_handle:
+            from .media_store import load_media_file_from_db
+            db_handle, db_ct, _ = load_media_file_from_db(candidate_storage_keys)
+            if db_handle:
+                found_file_handle = db_handle
+                db_content_type = db_ct
+
         if not found_file_handle:
             if storage_error and getattr(settings, 'USE_S3', False):
                 logger.warning(f"Storage backend error while accessing '{safe_rel_path}': {storage_error}")
@@ -370,7 +379,7 @@ class SecureMediaDownloadView(APIView):
             found_file_handle,
             as_attachment=not is_inline,
             filename=download_filename,
-            content_type=content_type or "application/octet-stream"
+            content_type=content_type or db_content_type or "application/octet-stream"
         )
         response["Cache-Control"] = "private, no-cache, no-store, must-revalidate"
         response["Pragma"] = "no-cache"

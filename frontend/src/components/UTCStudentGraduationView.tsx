@@ -2537,7 +2537,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
       {selectedTaskForDeliverable && (
         <div className="utc-modal-overlay">
           <div className="utc-modal-card">
-            <div className="utc-modal-header">
+            <div className="utc-modal-header utc-deliverable-modal-header">
               <div>
                 <span className="text-xs text-emerald-400 font-semibold uppercase tracking-wider">Giai đoạn 5: Nộp kết quả nhiệm vụ</span>
                 <h3 className="utc-modal-title mt-1">{selectedTaskForDeliverable.title}</h3>

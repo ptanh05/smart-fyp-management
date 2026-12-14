@@ -248,6 +248,23 @@ class PersistentMediaStorageTestCase(APITestCase):
             dl_res = self.client.get("/app/media/chat_attachments/do_an_tot_nghiep.docx")
             self.assertEqual(dl_res.status_code, status.HTTP_200_OK)
 
+    def test_07_secure_media_download_falls_back_to_shared_db_store(self):
+        """Even if ephemeral Render local disk is wiped, SecureMediaDownloadView serves mirrored DB files."""
+        from app.media_store import persist_media_file_to_db
+
+        pdf_bytes = b"%PDF-1.4\n%Persisted outline across restart\n%%EOF"
+        saved = persist_media_file_to_db("outlines/ephemeral_wiped_outline.pdf", pdf_bytes, content_type="application/pdf")
+        self.assertTrue(saved)
+
+        token = str(AccessToken.for_user(self.user_sup1))
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        with override_settings(MEDIA_ROOT=self.temp_media_dir):
+            res = self.client.get("/app/media/outlines/ephemeral_wiped_outline.pdf?inline=1")
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res["Content-Type"], "application/pdf")
+        self.assertEqual(b"".join(res.streaming_content), pdf_bytes)
+
     # -------------------------------------------------------------
     # 7. User Outside Supervisor Group Rejected (403 Forbidden)
     # -------------------------------------------------------------

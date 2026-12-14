@@ -1536,3 +1536,20 @@ class GradeAppeal(models.Model):
 
     def __str__(self):
         return f"{self.appeal_type} #{self.pk} ({self.status})"
+
+
+class StoredMediaFile(models.Model):
+    """Bản sao dự phòng tệp tải lên trong DB dùng chung (khi chưa bật S3/R2 trên Render)."""
+    path = models.CharField(max_length=500, unique=True, db_index=True)
+    content = models.BinaryField()
+    content_type = models.CharField(max_length=120, blank=True, default="application/octet-stream")
+    size = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "app_storedmediafile"
+        verbose_name = "Tệp lưu trữ dự phòng"
+        verbose_name_plural = "Danh sách Tệp lưu trữ dự phòng"
+
+    def __str__(self):
+        return f"{self.path} ({self.size} bytes)"

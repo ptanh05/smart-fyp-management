@@ -1069,6 +1069,20 @@
   margin: 4px 0 0 0;
 }
 
+/* Deliverable modal uses a dark-blue header inherited from the shared modal
+   stylesheet, so its title and supporting copy need explicit light colors. */
+.utc-modal-card > .utc-deliverable-modal-header .utc-modal-title {
+  color: #ffffff;
+}
+
+.utc-modal-card > .utc-deliverable-modal-header .utc-modal-subtitle {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.utc-modal-card > .utc-deliverable-modal-header .text-emerald-400 {
+  color: #5eead4 !important;
+}
+
 .utc-modal-close-btn {
   background: #f1f5f9;
   border: 1px solid #cbd5e1;
