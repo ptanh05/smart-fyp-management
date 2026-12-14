@@ -2392,18 +2392,58 @@ DEFENSE_FINISHED_STATUSES = {"DEFENDED", "PASSED", "FAILED"}
 
 
 def _eligible_council_members(council, project, members=None):
-    """Thành viên được phép chấm cho đồ án (loại GVHD & GVPB của chính SV)."""
+    """Thành viên Hội đồng được phép chấm điểm cho đồ án (chỉ loại GVHD; GVPB nằm trong HĐ vẫn chấm bình thường)."""
     if members is None:
         members = list(council.members.select_related("user", "supervisor").all())
     return [
         m for m in members
-        if not _is_member_project_supervisor(m, project) and not _is_member_project_reviewer(m, project)
+        if not _is_member_project_supervisor(m, project)
     ]
 
 
+def _council_avg_scoring_members(council, project, members=None):
+    """
+    Các thành viên Hội đồng đóng góp vào Điểm TB Hội đồng (50%).
+    Phiếu của GVPB trong Hội đồng được tách riêng làm Điểm Phản biện (20%),
+    nên TB Hội đồng tính trên 4 thành viên còn lại để không nhân đôi trọng số GVPB.
+    """
+    eligible = _eligible_council_members(council, project, members)
+    non_reviewer = [m for m in eligible if not _is_member_project_reviewer(m, project)]
+    return non_reviewer if non_reviewer else eligible
+
+
+def _reviewer_live_score_for_project(project, council, members=None):
+    """Trả về phiếu CouncilLiveScore của thành viên Hội đồng là GVPB (nếu có)."""
+    if not council or not project or not project.reviewer_id:
+        return None
+    if members is None:
+        members = list(council.members.select_related("user", "supervisor").all())
+    reviewer_member_ids = [
+        m.id for m in members
+        if not _is_member_project_supervisor(m, project) and _is_member_project_reviewer(m, project)
+    ]
+    if not reviewer_member_ids:
+        return None
+    return (
+        CouncilLiveScore.objects.filter(
+            project=project, council=council, member_id__in=reviewer_member_ids
+        )
+        .order_by("-id")
+        .first()
+    )
+
+
+def _effective_reviewer_score(project, council=None, members=None):
+    """Điểm GVPB hiện có (từ project.reviewer_score hoặc phiếu CouncilLiveScore của GVPB trong HĐ)."""
+    if project.reviewer_score is not None:
+        return project.reviewer_score
+    rev_live = _reviewer_live_score_for_project(project, council or project.council, members)
+    return rev_live.total_score if rev_live is not None else None
+
+
 def _council_scores_for_project(project, council, members=None):
-    eligible_ids = [m.id for m in _eligible_council_members(council, project, members)]
-    return list(CouncilLiveScore.objects.filter(project=project, council=council, member_id__in=eligible_ids))
+    avg_member_ids = [m.id for m in _council_avg_scoring_members(council, project, members)]
+    return list(CouncilLiveScore.objects.filter(project=project, council=council, member_id__in=avg_member_ids))
 
 
 def _council_avg_for_project(project, council, members=None):
@@ -2491,7 +2531,8 @@ def _missing_scoring_error(council, projects, members=None):
                 "project_id": proj.id,
                 "student": student_reg,
             }
-        if proj.reviewer_score is None:
+        eff_rev_score = _effective_reviewer_score(proj, council, members)
+        if eff_rev_score is None:
             return {
                 "detail": f"Báo lỗi: Sinh viên {student_reg} chưa có điểm Giảng viên phản biện (GVPB).",
                 "error": "missing_reviewer_score",
@@ -2507,6 +2548,17 @@ def _finalize_council_projects(council, projects, user, members=None):
         members = list(council.members.select_related("user", "supervisor").all())
     policy = EvaluationPolicy.objects.filter(batch=council.batch).first()
     for proj in projects:
+        # Nếu GVPB nằm trong Hội đồng đã chấm phiếu trực tiếp mà project.reviewer_score còn trống -> tự đồng bộ
+        if proj.reviewer_score is None:
+            rev_live = _reviewer_live_score_for_project(proj, council, members)
+            if rev_live is not None:
+                proj.reviewer_score = rev_live.total_score
+                rev_update = ["reviewer_score"]
+                if rev_live.comments and not proj.reviewer_feedback:
+                    proj.reviewer_feedback = rev_live.comments
+                    rev_update.append("reviewer_feedback")
+                proj.save(update_fields=rev_update)
+
         summary, _ = FinalGradeSummary.objects.select_for_update().get_or_create(project=proj)
         old_final = {
             "council_avg_score": summary.council_avg_score,
@@ -2702,7 +2754,8 @@ class CouncilLiveDefenseSessionAPIView(APIView):
                 is_rev = _is_member_project_reviewer(m, p)
                 m_score = p_scores.get(m.id)
                 has_sub = m_score is not None
-                if not is_sup and not is_rev:
+                # Chỉ miễn chấm với GVHD; GVPB nằm trong Hội đồng vẫn chấm bình thường (đủ 5/5)
+                if not is_sup:
                     eligible_count += 1
                     if has_sub:
                         submitted_count += 1
@@ -2715,6 +2768,8 @@ class CouncilLiveDefenseSessionAPIView(APIView):
                     "role_code": m.role,
                     "is_supervisor": is_sup,
                     "is_reviewer": is_rev,
+                    "is_exempt": is_sup,
+                    "counts_as_reviewer": is_rev,
                     "has_submitted": has_sub,
                     "total_score": m_score.total_score if m_score else None,
                 })
@@ -2854,7 +2909,8 @@ class CouncilSubmitScoreAPIView(APIView):
         d_score = score_values["score_demo"]
         comments = str(request.data.get("comments") or "").strip()
 
-        # Strict checks (TC-034): Supervisor and Reviewer cannot grade their own student in council -> 403 Forbidden
+        # Strict check (TC-034): Chỉ GVHD bị cấm chấm điểm Hội đồng cho chính sinh viên của mình -> 403 Forbidden.
+        # GVPB là thành viên trong Hội đồng 5 người -> ĐƯỢC phép chấm bình thường và hệ thống tự ngầm ghi nhận làm điểm GVPB (20%).
         project = get_object_or_404(GraduationProject, id=project_id, council=council_member.council)
         is_gvhd = (
             _is_member_project_supervisor(council_member, project)
@@ -2870,11 +2926,6 @@ class CouncilSubmitScoreAPIView(APIView):
             _is_member_project_reviewer(council_member, project)
             or (hasattr(user, "supervisor_profile") and project.reviewer_id and project.reviewer == user.supervisor_profile)
         )
-        if is_gvpb:
-            return Response(
-                {"detail": "Vi phạm quy chế: Giảng viên phản biện không được phép chấm điểm Hội đồng cho chính sinh viên mình phản biện.", "error": "reviewer_self_scoring_forbidden"},
-                status=status.HTTP_403_FORBIDDEN
-            )
 
         with transaction.atomic():
             project = GraduationProject.objects.select_for_update().get(id=project_id, council=council_member.council)
@@ -2924,7 +2975,27 @@ class CouncilSubmitScoreAPIView(APIView):
                 },
             )
 
-            # Re-calculate average council score (chỉ điểm của thành viên hợp lệ trong Hội đồng này)
+            # Nếu người chấm là GVPB của đồ án -> tự động ngầm ghi nhận làm Điểm Phản biện (20%)
+            if is_gvpb:
+                old_rev_score = project.reviewer_score
+                project.reviewer_score = live_score.total_score
+                rev_update_fields = ["reviewer_score"]
+                if comments:
+                    project.reviewer_feedback = comments
+                    rev_update_fields.append("reviewer_feedback")
+                project.save(update_fields=rev_update_fields)
+                ScoreChangeLog.record(
+                    "REVIEWER_SCORE",
+                    project=project,
+                    council=council_member.council,
+                    member=council_member,
+                    changed_by=user,
+                    old=old_rev_score,
+                    new=live_score.total_score,
+                    reason="Tự động đồng bộ từ phiếu chấm bảo vệ của GVPB trong Hội đồng",
+                )
+
+            # Tính Điểm TB Hội đồng (50%) trên các thành viên còn lại (tách riêng phiếu GVPB sang mục 20%)
             target_council = project.council or council_member.council
             council_members = list(target_council.members.select_related("user", "supervisor").all())
             avg_council = _council_avg_for_project(project, target_council, council_members)
@@ -2933,12 +3004,12 @@ class CouncilSubmitScoreAPIView(APIView):
             summary, _ = FinalGradeSummary.objects.select_for_update().get_or_create(project=project)
             summary.supervisor_score = project.supervisor_score
             summary.reviewer_score = project.reviewer_score
-            summary.council_avg_score = avg_council if avg_council is not None else 0.0
+            summary.council_avg_score = avg_council
 
             policy = EvaluationPolicy.objects.filter(batch=project.batch).first()
             summary.calculate_and_save(policy=policy)
 
-            # Only mark PASSED/FAILED after all eligible council members scored and turn is not actively DEFENDING
+            # Only mark PASSED/FAILED after all eligible council members (đủ 5/5 gồm cả GVPB) scored and turn is not actively DEFENDING
             eligible_members = _eligible_council_members(target_council, project, council_members)
             scored_member_ids = set(
                 CouncilLiveScore.objects.filter(project=project, member__in=eligible_members).values_list("member_id", flat=True)
@@ -2976,8 +3047,22 @@ class CouncilSubmitScoreAPIView(APIView):
                     message=f"Chuyên gia ngoài (Ủy viên ngoài trường) {ext_name} đã nộp phiếu đánh giá bảo vệ cho đồ án của bạn: {live_score.total_score}đ.",
                 )
 
+        if is_gvpb:
+            success_msg = (
+                f"Đã chấm điểm thành công cho SV {project.student.registration_no}: {live_score.total_score}đ "
+                f"(Tự động ghi nhận làm điểm GVPB 20%)"
+            )
+        else:
+            avg_txt = f"{summary.council_avg_score}đ" if summary.council_avg_score is not None else "--"
+            final_txt = f"{summary.final_score_10}đ" if summary.final_score_10 is not None else "--"
+            success_msg = (
+                f"Đã chấm điểm thành công cho SV {project.student.registration_no}: {live_score.total_score}đ "
+                f"(Điểm TB HĐ: {avg_txt} - Tổng kết: {final_txt})"
+            )
+
         return Response({
-            "message": f"Đã chấm điểm thành công cho SV {project.student.registration_no}: {live_score.total_score}đ (Điểm TB HĐ: {summary.council_avg_score}đ - Tổng kết: {summary.final_score_10}đ)",
+            "message": success_msg,
+            "is_reviewer_score": bool(is_gvpb),
             "live_score": CouncilLiveScoreSerializer(live_score).data,
             "final_grade": FinalGradeSummarySerializer(summary).data
         }, status=status.HTTP_200_OK)
@@ -3186,12 +3271,9 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
                         {"detail": "Đồ án chưa ở trạng thái sẵn sàng để bắt đầu bảo vệ."},
                         status=status.HTTP_409_CONFLICT,
                     )
-                # Chặn mở lại lượt bảo vệ khi Hội đồng đã chấm đủ điểm (kể cả khi
+                # Chặn mở lại lượt bảo vệ khi Hội đồng đã chấm đủ điểm (đủ 5/5 gồm cả GVPB, kể cả khi
                 # status bị luồng khác đặt lại về DEFENSE_READY).
-                start_eligible_members = [
-                    m for m in council.members.select_related("user", "supervisor").all()
-                    if not _is_member_project_supervisor(m, project) and not _is_member_project_reviewer(m, project)
-                ]
+                start_eligible_members = _eligible_council_members(council, project)
                 start_scored_count = CouncilLiveScore.objects.filter(
                     project=project, member__in=start_eligible_members
                 ).values("member_id").distinct().count()
@@ -3217,10 +3299,7 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
                         status=status.HTTP_409_CONFLICT,
                     )
                 summary = getattr(project, "final_grade_summary", None)
-                eligible_members = [
-                    m for m in council.members.select_related("user", "supervisor").all()
-                    if not _is_member_project_supervisor(m, project) and not _is_member_project_reviewer(m, project)
-                ]
+                eligible_members = _eligible_council_members(council, project)
                 scored_member_ids = set(
                     CouncilLiveScore.objects.filter(project=project, member__in=eligible_members).values_list("member_id", flat=True)
                 )
@@ -3289,11 +3368,8 @@ class CouncilSecretaryRemindScoringAPIView(APIView):
 
         project = get_object_or_404(GraduationProject, id=project_id, council=council)
 
-        # Find eligible members (exclude supervisor and reviewer of this student)
-        eligible_members = [
-            m for m in council.members.select_related("user", "supervisor").all()
-            if not _is_member_project_supervisor(m, project) and not _is_member_project_reviewer(m, project)
-        ]
+        # Find eligible members (chỉ loại GVHD; GVPB trong Hội đồng vẫn cần nộp phiếu chấm)
+        eligible_members = _eligible_council_members(council, project)
 
         # Find members who already submitted score
         submitted_member_ids = set(
@@ -5348,7 +5424,7 @@ class CouncilMinutesPdfExportAPIView(APIView):
             id=council_id
         )
 
-        # FLOW_33: Bắt buộc 100% thành viên hợp lệ trong Hội đồng (trừ GVHD/GVPB xung đột lợi ích) chấm điểm
+        # FLOW_33: Bắt buộc 100% thành viên hợp lệ trong Hội đồng (chỉ loại GVHD; gồm đủ 5/5 kể cả GVPB) chấm điểm
         all_members = list(council.members.select_related("user", "supervisor").all())
         council_members_count = len(all_members)
         base_required = council_members_count if council_members_count >= 5 else (council_members_count or 5)
@@ -5361,10 +5437,7 @@ class CouncilMinutesPdfExportAPIView(APIView):
         if projects_in_council and base_required > 0:
             incomplete_students = []
             for proj in projects_in_council:
-                eligible_members = [
-                    m for m in all_members
-                    if not _is_member_project_supervisor(m, proj) and not _is_member_project_reviewer(m, proj)
-                ]
+                eligible_members = _eligible_council_members(council, proj, all_members)
                 excluded_count = council_members_count - len(eligible_members)
                 required_scorers = max(1, base_required - excluded_count)
                 if eligible_members:

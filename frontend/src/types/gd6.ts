@@ -98,6 +98,8 @@ export interface Gd6ScoringMember {
   role_code?: string;
   is_supervisor: boolean;
   is_reviewer: boolean;
+  is_exempt?: boolean;
+  counts_as_reviewer?: boolean;
   has_submitted: boolean;
   total_score: number | null;
 }

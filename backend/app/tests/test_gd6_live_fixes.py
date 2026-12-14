@@ -94,6 +94,16 @@ class GD6LiveFixesTests(APITestCase):
         )
 
     def test_no_premature_passed_on_partial_score_or_while_defending(self):
+        # Bắt đầu với reviewer_score=None để kiểm tra GVPB chấm trên màn hình HĐ tự đồng bộ điểm GVPB
+        self.proj.reviewer_score = None
+        self.proj.save(update_fields=["reviewer_score"])
+
+        # GVPB nằm trong Hội đồng 5 thành viên KHÔNG bị coi là xung đột lợi ích
+        from app.services import CouncilConflictService
+        coi = CouncilConflictService.check_council_conflicts(council_id=self.council.id)
+        self.assertFalse(coi["has_conflict"])
+        self.assertEqual(coi["total_conflicts"], 0)
+
         # Chair starts turn -> DEFENDING
         self.client.force_authenticate(user=self.chair.user)
         start_res = self.client.post(
@@ -103,15 +113,30 @@ class GD6LiveFixesTests(APITestCase):
         )
         self.assertEqual(start_res.status_code, status.HTTP_200_OK)
 
-        # Reviewer conflict check: chair IS reviewer -> 403
-        conflict_res = self.client.post(
+        # Chair IS GVPB -> được chấm điểm bảo vệ bình thường (200 OK) và hệ thống tự ngầm ghi nhận làm Điểm GVPB (20%)
+        rev_score_res = self.client.post(
             "/app/council/submit-score/",
-            {"council_id": self.council.id, "project_id": self.proj.id, "score_presentation": 2.5, "score_content": 2.5, "score_qa": 1.8, "score_demo": 1.7},
+            {
+                "council_id": self.council.id,
+                "project_id": self.proj.id,
+                "score_presentation": 2.0,
+                "score_content": 2.5,
+                "score_qa": 1.5,
+                "score_demo": 1.5,
+                "comments": "Phản biện đánh giá tốt",
+            },
             format="json",
         )
-        self.assertEqual(conflict_res.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(rev_score_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(rev_score_res.data.get("is_reviewer_score"))
+        self.proj.refresh_from_db()
+        self.assertEqual(self.proj.reviewer_score, 7.5)
+        self.assertEqual(self.proj.reviewer_feedback, "Phản biện đánh giá tốt")
+        # 4 thành viên còn lại chưa chấm -> council_avg_score chưa có (None) và chưa chuyển PASSED
+        self.assertIsNone(rev_score_res.data["final_grade"]["council_avg_score"])
+        self.assertEqual(self.proj.status, "DEFENDING")
 
-        # First eligible member scores 8.5 -> still DEFENDING (1/4)
+        # First non-reviewer member scores 8.5 -> still DEFENDING (2/5)
         self.client.force_authenticate(user=self.sec1.user)
         s1 = self.client.post(
             "/app/council/submit-score/",
@@ -122,7 +147,7 @@ class GD6LiveFixesTests(APITestCase):
         self.proj.refresh_from_db()
         self.assertEqual(self.proj.status, "DEFENDING")
 
-        # Remaining 3 eligible members score 8.5 -> still DEFENDING until Chair ends turn
+        # Remaining 3 non-reviewer members score 8.5 -> đủ 5/5 nhưng vẫn DEFENDING cho đến khi Chủ tịch kết thúc lượt
         for sup in (self.sec2, self.mem1, self.mem2):
             self.client.force_authenticate(user=sup.user)
             r = self.client.post(
@@ -134,8 +159,14 @@ class GD6LiveFixesTests(APITestCase):
 
         self.proj.refresh_from_db()
         self.assertEqual(self.proj.status, "DEFENDING")
+        # TB Hội đồng (50%) chia cho 4 thành viên còn lại = 8.5 (KHÔNG trộn 7.5 của GVPB vào TB Hội đồng)
+        # Tổng điểm = 0.3 * 8.5 + 0.2 * 7.5 + 0.5 * 8.5 = 8.30
+        summary = self.proj.final_grade_summary
+        self.assertEqual(summary.reviewer_score, 7.5)
+        self.assertEqual(summary.council_avg_score, 8.5)
+        self.assertEqual(summary.final_score_10, 8.3)
 
-        # Chair ends turn -> transitions cleanly to PASSED since 4/4 scored + summary exists
+        # Chair ends turn -> transitions cleanly to PASSED since 5/5 scored + summary exists
         self.client.force_authenticate(user=self.chair.user)
         end_res = self.client.post(
             "/app/council/chair/set-defense-status/",
@@ -194,7 +225,7 @@ class GD6LiveFixesTests(APITestCase):
         self.assertEqual(export_res.status_code, status.HTTP_200_OK)
         self.assertIn("spreadsheetml.sheet", export_res["Content-Type"])
 
-        # Export minutes PDF with 4/4 non-conflicted scores -> 200 OK (chair is GVPB COI)
+        # Export minutes PDF with 5/5 scores (including GVPB) -> 200 OK
         pdf_res = self.client.get(f"/app/council/{self.council.id}/export-minutes-pdf/")
         self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
         self.assertEqual(pdf_res["Content-Type"], "application/pdf")
@@ -213,6 +244,7 @@ class GD6LiveFixesTests(APITestCase):
         self.assertIn("Long", gp["reviewer_name"])
         self.assertEqual(gp["council_name"], "Hội đồng 1")
         self.assertIn("Long", gp["council_chair_name"])
+        self.assertEqual(gp["final_grade"]["reviewer_score"], 7.5)
         self.assertEqual(gp["final_grade"]["council_avg_score"], 8.5)
-        self.assertEqual(gp["final_grade"]["final_score_10"], 8.4)
+        self.assertEqual(gp["final_grade"]["final_score_10"], 8.3)
         self.assertEqual(gp["final_grade"]["final_letter_grade"], "B+")

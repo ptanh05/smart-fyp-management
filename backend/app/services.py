@@ -1126,8 +1126,8 @@ class CouncilConflictService:
         """
         Check for Conflict of Interest across councils.
         A conflict occurs when:
-        1. A council member is the supervisor (GVHD) of an assigned project.
-        2. A council member is the reviewer (GVPB) of an assigned project.
+        - A council member is the supervisor (GVHD) of an assigned project.
+        Note: GVPB (Reviewer) is a valid member within the 5-member council and is NOT a conflict.
         """
         from .models import DefenseCouncil, GraduationProject, CouncilMember
 
@@ -1181,33 +1181,6 @@ class CouncilConflictService:
                         council_conflicts.append(conflict_item)
                         all_conflicts.append(conflict_item)
 
-                    # 2. Check if member is reviewer
-                    is_reviewer = False
-                    if member.supervisor_id and project.reviewer_id and member.supervisor_id == project.reviewer_id:
-                        is_reviewer = True
-                    elif member.user_id and project.reviewer and project.reviewer.user_id == member.user_id:
-                        is_reviewer = True
-
-                    if is_reviewer:
-                        conflict_item = {
-                            "council_id": council.id,
-                            "council_name": council.council_name,
-                            "council_number": council.council_number,
-                            "member_id": member.id,
-                            "member_user_id": member.user_id,
-                            "member_name": member_name,
-                            "member_role": member_role_display,
-                            "project_id": project.id,
-                            "project_title": project.topic_title_vi or project.topic_title_en,
-                            "student_name": student_name,
-                            "student_reg_no": student_reg,
-                            "conflict_type": "REVIEWER",
-                            "severity": "MEDIUM",
-                            "message": f"Thành viên {member_name} ({member_role_display}) là Giảng viên phản biện của sinh viên {student_name} ({student_reg}) trong cùng {council.council_name}."
-                        }
-                        council_conflicts.append(conflict_item)
-                        all_conflicts.append(conflict_item)
-
             councils_summary.append({
                 "council_id": council.id,
                 "council_name": council.council_name,
@@ -1238,12 +1211,6 @@ class CouncilConflictService:
                     "conflict_type": "SUPERVISOR",
                     "member_name": m_name,
                     "message": f"Thành viên hội đồng {m_name} ({m.get_role_display()}) là GVHD của sinh viên {project.student.user.get_full_name()}."
-                })
-            if (m.supervisor_id and m.supervisor_id == project.reviewer_id) or (project.reviewer and m.user_id == project.reviewer.user_id):
-                conflicts.append({
-                    "conflict_type": "REVIEWER",
-                    "member_name": m_name,
-                    "message": f"Thành viên hội đồng {m_name} ({m.get_role_display()}) là GVPB của sinh viên {project.student.user.get_full_name()}."
                 })
         return conflicts
 
@@ -1294,25 +1261,6 @@ class CouncilConflictService:
                     "student_name": s_name,
                     "student_reg_no": p.student.registration_no,
                     "message": f"Thầy/Cô là GVHD của sinh viên {s_name} ({p.student.registration_no}). Quy chế quy định GVHD không được làm thành viên/phản biện trong hội đồng của chính sinh viên đó."
-                })
-
-            # 2. Cross-check Reviewer (GVPB):
-            # Member being assigned CANNOT be the reviewer of any project in this council
-            is_rev = False
-            if sup_id and p.reviewer_id and p.reviewer_id == sup_id:
-                is_rev = True
-            elif user_id and p.reviewer and p.reviewer.user_id == user_id:
-                is_rev = True
-            elif supervisor and p.reviewer and p.reviewer == supervisor:
-                is_rev = True
-
-            if is_rev:
-                conflicts.append({
-                    "conflict_type": "REVIEWER",
-                    "project_id": p.id,
-                    "student_name": s_name,
-                    "student_reg_no": p.student.registration_no,
-                    "message": f"Giảng viên này là GVPB của đề tài sinh viên {s_name} ({p.student.registration_no}) đang trong hội đồng."
                 })
 
         return conflicts

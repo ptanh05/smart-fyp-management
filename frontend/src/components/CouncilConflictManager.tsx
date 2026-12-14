@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { apiService } from '../services/api';
 
 interface ConflictItem {
@@ -85,7 +85,7 @@ export const CouncilConflictManager: React.FC = () => {
             )}
           </h2>
           <p style={{ margin: '6px 0 0 0', fontSize: '0.85rem', color: '#64748b' }}>
-            Quy chế bảo vệ ĐATN UTC: Giảng viên hướng dẫn (GVHD) không được chấm điểm Hội đồng cho SV của mình. Khuyến nghị không xếp GVHD cùng hội đồng với sinh viên.
+            Quy chế bảo vệ ĐATN UTC: Giảng viên hướng dẫn (GVHD) không được nằm trong Hội đồng chấm SV của mình. Giảng viên phản biện (GVPB) là 1 trong 5 thành viên Hội đồng và không bị coi là xung đột lợi ích.
           </p>
         </div>
 

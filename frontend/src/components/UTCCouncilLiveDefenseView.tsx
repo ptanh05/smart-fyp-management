@@ -527,9 +527,17 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
       (m) => Number(m.user_id) === Number(councilData.my_user_id)
     );
     if (!me) return null;
+    // Chỉ GVHD bị cấm chấm điểm Hội đồng; GVPB nằm trong Hội đồng 5 người vẫn chấm bình thường
     if (me.is_supervisor) return 'GVHD';
-    if (me.is_reviewer) return 'GVPB';
     return null;
+  };
+
+  const isMyProjectReviewer = (project: Gd6Project | null) => {
+    if (!project || !councilData?.my_user_id) return false;
+    const me = project.scoring_summary?.members_breakdown?.find(
+      (m) => Number(m.user_id) === Number(councilData.my_user_id)
+    );
+    return Boolean(me?.is_reviewer && !me?.is_supervisor);
   };
 
   const getOutcomeBadge = (outcome: string) => {
@@ -1100,8 +1108,8 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                       {p.scoring_summary?.members_breakdown?.map((m) => {
-                        const isExempt = Boolean(m.is_supervisor || m.is_reviewer);
-                        const exemptLabel = m.is_supervisor ? 'GVHD - Không chấm' : 'GVPB - Không chấm';
+                        const isExempt = Boolean(m.is_supervisor);
+                        const isReviewerMember = Boolean(m.is_reviewer && !m.is_supervisor);
                         return (
                           <div
                             key={m.member_id}
@@ -1114,9 +1122,19 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                             }`}
                           >
                             <div>
-                              <p className="font-semibold utc-live-title">{m.name}</p>
+                              <p className="font-semibold utc-live-title flex items-center gap-1.5 flex-wrap">
+                                <span>{m.name}</span>
+                                {isReviewerMember && (
+                                  <span
+                                    className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-[10px] font-bold"
+                                    title="Điểm của GVPB được hệ thống tự động ghi nhận làm Điểm Phản biện (20%)"
+                                  >
+                                    GVPB ({Math.round(weightReviewer * 100)}%)
+                                  </span>
+                                )}
+                              </p>
                               <p className="text-[11px] utc-live-muted">
-                                {m.role} {isExempt && `• (${exemptLabel})`}
+                                {m.role} {isExempt && '• (GVHD - Không chấm)'}
                               </p>
                             </div>
                             <div>
@@ -1167,6 +1185,15 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
               <h3 className="text-base font-bold utc-live-title mt-1">{selectedProject?.topic_title_vi}</h3>
             </div>
 
+            {isMyProjectReviewer(selectedProject) && (
+              <div className="p-3 bg-indigo-500/10 border border-indigo-500/30 rounded-xl text-indigo-700 dark:text-indigo-300 text-xs flex items-start gap-2">
+                <span>ℹ️</span>
+                <span>
+                  Bạn là <b>Giảng viên phản biện (GVPB)</b> của đồ án này trong Hội đồng. Điểm bạn chấm ở đây sẽ tự động được hệ thống ghi nhận làm <b>Điểm Phản biện ({Math.round(weightReviewer * 100)}%)</b>; Điểm TB Hội đồng ({Math.round(weightCouncil * 100)}%) được tính từ 4 thành viên còn lại.
+                </span>
+              </div>
+            )}
+
             {councilData.is_locked && (
               <div className="p-3 bg-rose-500/15 border border-rose-500/40 rounded-xl text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
                 <span>🔒</span>
@@ -1198,7 +1225,11 @@ export const UTCCouncilLiveDefenseView: React.FC<UTCCouncilLiveDefenseViewProps>
                 ))}
 
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between items-center">
-                  <span className="font-bold text-sm utc-live-title">Tổng điểm Hội đồng (Thang 10):</span>
+                  <span className="font-bold text-sm utc-live-title">
+                    {isMyProjectReviewer(selectedProject)
+                      ? 'Tổng điểm Phản biện (Thang 10):'
+                      : 'Tổng điểm Hội đồng (Thang 10):'}
+                  </span>
                   <span className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400">{totalPreview.toFixed(1)} / 10.0</span>
                 </div>
               </div>
