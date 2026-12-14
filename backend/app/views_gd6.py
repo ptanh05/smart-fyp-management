@@ -46,7 +46,8 @@ def _notify(user, title, message, action_url=None):
         kwargs = {"user": user, "notification_type": "general", "title": title, "message": message}
         if action_url:
             kwargs["action_url"] = action_url
-        NotificationService.create_notification(**kwargs)
+        with transaction.atomic():
+            NotificationService.create_notification(**kwargs)
     except Exception as exc:  # pragma: no cover - không để thông báo làm hỏng luồng chính
         logger.warning("GĐ6 notification failed: %s", exc)
 

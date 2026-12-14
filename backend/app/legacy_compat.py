@@ -19,7 +19,7 @@ Hệ quả: các đường đi runtime đọc những quan hệ này sẽ ném
 trong DB. Module này cung cấp helper để các đường đi đó "fail-safe" (trả về giá trị
 rỗng) thay vì làm sập API 500.
 """
-from django.db import connection
+from django.db import connection, transaction
 
 # Cache theo connection hiện tại: tên bảng -> tồn tại hay không.
 # Neon dùng connection pool nên cache sống suốt tiến trình là an toàn
@@ -30,7 +30,7 @@ _TABLE_EXISTS_CACHE: dict = {}
 def legacy_table_exists(table_name: str) -> bool:
     """
     Kiểm tra bảng có tồn tại trong DB hiện tại hay không (an toàn cho cả
-    PostgreSQL lẫn SQLite).
+    PostgreSQL lẫn SQLite, và an toàn kể cả khi đang ở trong transaction.atomic()).
 
     Trả về False nếu có bất kỳ lỗi nào khi truy vấn (VD: thiếu quyền), để
     caller có thể fallback về hành vi "coi như bảng không tồn tại".
@@ -45,24 +45,24 @@ def legacy_table_exists(table_name: str) -> bool:
 
     exists = False
     try:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT 1 FROM information_schema.tables "
-                "WHERE table_schema = 'public' AND table_name = %s",
-                [table_name],
-            )
-            exists = cursor.fetchone() is not None
-    except Exception:
-        # SQLite (unit test) không có information_schema -> dùng sqlite_master.
-        try:
+        # Dùng savepoint khi đang trong atomic block để bất kỳ lỗi DB nào
+        # cũng không bao giờ làm abort transaction bên ngoài trên PostgreSQL.
+        with transaction.atomic():
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=%s",
-                    [table_name],
-                )
+                if connection.vendor == "sqlite":
+                    cursor.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=%s",
+                        [table_name],
+                    )
+                else:
+                    cursor.execute(
+                        "SELECT 1 FROM information_schema.tables "
+                        "WHERE table_schema = 'public' AND table_name = %s",
+                        [table_name],
+                    )
                 exists = cursor.fetchone() is not None
-        except Exception:
-            exists = False
+    except Exception:
+        exists = False
 
     _TABLE_EXISTS_CACHE[cache_key] = exists
     return exists
@@ -89,6 +89,7 @@ def safe_legacy_values(manager, values_list_field: str) -> list:
         table_name = model._meta.db_table
         if not legacy_table_exists(table_name):
             return []
-        return list(manager.values_list(values_list_field, flat=True))
+        with transaction.atomic():
+            return list(manager.values_list(values_list_field, flat=True))
     except Exception:
         return []

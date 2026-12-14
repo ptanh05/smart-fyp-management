@@ -33,8 +33,17 @@ class NotificationService:
     @staticmethod
     def get_user_preferences(user):
         """Get or create notification preferences for a user."""
+        from django.db import transaction
+        from .legacy_compat import legacy_table_exists
+
+        # Bảng legacy app_notificationpreference không tồn tại trên Neon PostgreSQL.
+        # Phải kiểm tra sự tồn tại trước và cô lập trong savepoint để không bao giờ
+        # làm hỏng (abort) transaction.atomic() đang mở trên PostgreSQL.
+        if not legacy_table_exists(NotificationPreference._meta.db_table):
+            return None
         try:
-            preferences, _ = NotificationPreference.objects.get_or_create(user=user)
+            with transaction.atomic():
+                preferences, _ = NotificationPreference.objects.get_or_create(user=user)
             return preferences
         except Exception:
             return None
@@ -1641,6 +1650,7 @@ class ThesisAllocationService:
                 proposed.append(dp)
 
         created_projects = []
+        pending_notifications = []
 
         with transaction.atomic():
             for p in proposed:
@@ -1664,19 +1674,21 @@ class ThesisAllocationService:
                     }
                 )
                 created_projects.append(proj)
+                pending_notifications.append((p.student.user, p.supervisor))
 
-                # Gửi email / thông báo kết quả phân công
-                try:
-                    NotificationService.create_notification(
-                        user=p.student.user,
-                        notification_type="general",
-                        title="[Đồ án Tốt nghiệp] Kết quả phân công GVHD",
-                        message=f"Bạn đã được phân công Giảng viên hướng dẫn: Thầy/Cô {p.supervisor.user.get_full_name()} ({p.supervisor.academic_title or 'GV'}). Hãy liên hệ GVHD để cùng xác định đề tài (trạng thái Draft).",
-                        action_url="/student/dashboard",
-                        send_email=True,
-                    )
-                except Exception as e:
-                    logger.warning("Could not send notification for student allocation: %s", e)
+        # Gửi email / thông báo kết quả phân công SAU khi transaction commit
+        for student_user, sup in pending_notifications:
+            try:
+                NotificationService.create_notification(
+                    user=student_user,
+                    notification_type="general",
+                    title="[Đồ án Tốt nghiệp] Kết quả phân công GVHD",
+                    message=f"Bạn đã được phân công Giảng viên hướng dẫn: Thầy/Cô {sup.user.get_full_name()} ({sup.academic_title or 'GV'}). Hãy liên hệ GVHD để cùng xác định đề tài (trạng thái Draft).",
+                    action_url="/student/dashboard",
+                    send_email=True,
+                )
+            except Exception as e:
+                logger.warning("Could not send notification for student allocation: %s", e)
 
         return {
             "batch_code": batch.batch_code,

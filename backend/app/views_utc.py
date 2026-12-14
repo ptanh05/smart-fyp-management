@@ -2598,7 +2598,7 @@ def _finalize_council_projects(council, projects, user, members=None):
 
 
 def _notify_student_result(project, summary=None):
-    """Thông báo kết quả bảo vệ cho sinh viên (không làm hỏng luồng chính nếu lỗi)."""
+    """Thông báo kết quả bảo vệ cho sinh viên (cô lập bằng savepoint để không làm hỏng transaction)."""
     try:
         if not project.student or not project.student.user:
             return
@@ -2611,12 +2611,13 @@ def _notify_student_result(project, summary=None):
         score_txt = ""
         if summary is not None and getattr(summary, "final_score_10", None) is not None:
             score_txt = f" Điểm tổng kết: {summary.final_score_10} ({getattr(summary, 'final_letter_grade', '') or ''})."
-        NotificationService.create_notification(
-            user=project.student.user,
-            notification_type="evaluation_completed",
-            title=title,
-            message=f"Hội đồng đã hoàn tất đánh giá đồ án '{project.topic_title_vi}'.{score_txt}",
-        )
+        with transaction.atomic():
+            NotificationService.create_notification(
+                user=project.student.user,
+                notification_type="evaluation_completed",
+                title=title,
+                message=f"Hội đồng đã hoàn tất đánh giá đồ án '{project.topic_title_vi}'.{score_txt}",
+            )
     except Exception as exc:  # pragma: no cover - thông báo không được làm hỏng luồng chấm
         logger.warning("Could not notify student result: %s", exc)
 
@@ -2927,6 +2928,7 @@ class CouncilSubmitScoreAPIView(APIView):
             or (hasattr(user, "supervisor_profile") and project.reviewer_id and project.reviewer == user.supervisor_profile)
         )
 
+        should_notify_student_result = False
         with transaction.atomic():
             project = GraduationProject.objects.select_for_update().get(id=project_id, council=council_member.council)
             # Chỉ chấm khi đang/đã bảo vệ; đã có kết quả (PASSED/FAILED) thì không được sửa điểm nữa
@@ -3021,10 +3023,14 @@ class CouncilSubmitScoreAPIView(APIView):
             ):
                 project.status = "PASSED" if summary.is_passed else "FAILED"
                 project.save(update_fields=["status"])
-                _notify_student_result(project, summary)
+                should_notify_student_result = True
 
-            # Automatic notification when External council member submits evaluation score
-            if council_member.role == "EXTERNAL_MEMBER":
+        # Gửi các thông báo phụ SAU khi transaction lưu điểm đã commit thành công
+        if should_notify_student_result:
+            _notify_student_result(project, summary)
+
+        if council_member.role == "EXTERNAL_MEMBER":
+            try:
                 ext_name = council_member.user.get_full_name() or council_member.user.username
                 # Notify Chair & Secretary of council
                 leaders = CouncilMember.objects.filter(
@@ -3046,6 +3052,8 @@ class CouncilSubmitScoreAPIView(APIView):
                     title="Chuyên gia ngoài đã nộp phiếu đánh giá",
                     message=f"Chuyên gia ngoài (Ủy viên ngoài trường) {ext_name} đã nộp phiếu đánh giá bảo vệ cho đồ án của bạn: {live_score.total_score}đ.",
                 )
+            except Exception as exc:  # pragma: no cover - thông báo không được làm hỏng luồng chấm
+                logger.warning("Could not send external member scoring notifications: %s", exc)
 
         if is_gvpb:
             success_msg = (
@@ -3248,6 +3256,7 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
+        notify_result_summary = None
         with transaction.atomic():
             # Khóa hàng Hội đồng để 2 request "Bắt đầu" đồng thời không cùng chạy (race condition)
             DefenseCouncil.objects.select_for_update().filter(pk=council.pk).first()
@@ -3311,7 +3320,7 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
                 project.defense_ended_at = timezone.now()
                 project.save(update_fields=["status", "defense_ended_at"])
                 if project.status in {"PASSED", "FAILED"}:
-                    _notify_student_result(project, summary)
+                    notify_result_summary = summary
 
                 if council.current_defending_project_id == project.id:
                     council.current_defending_project = None
@@ -3335,6 +3344,9 @@ class CouncilChairSetDefenseStatusAPIView(APIView):
                 action_type="evaluation_update",
                 description=f"Hội đồng {council.council_name}: {status_msg}"
             )
+
+        if notify_result_summary is not None:
+            _notify_student_result(project, notify_result_summary)
 
         return Response({
             "message": status_msg,
