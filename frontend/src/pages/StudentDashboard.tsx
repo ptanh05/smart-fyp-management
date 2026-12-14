@@ -17,7 +17,6 @@ import { useOptionalBatchProgress } from '../contexts/BatchProgressContext';
 import { UTCStudentGraduationView } from '../components/UTCStudentGraduationView';
 import { UTCSupervisorGroupChatView } from '../components/UTCSupervisorGroupChatView';
 import { SkeletonProfile } from '../components/SkeletonLoader';
-import RagUtcChatWidget from '../components/RagUtcChatWidget';
 import {
   GRADUATION_STAGES,
   getProjectStageInfo,
@@ -780,7 +779,6 @@ const StudentDashboard: React.FC = () => {
         />
       )}
       </UTCAppLayout>
-      <RagUtcChatWidget />
     </>
   );
 };
