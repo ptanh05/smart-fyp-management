@@ -780,6 +780,10 @@
 }
 
 /* 8.2. Task Board & Supervision Styling (GĐ 5 - Chuẩn UTC Blue - Clean Light Theme) */
+.utc-task-board-section {
+  margin-top: 18px;
+}
+
 .utc-task-stat-badge {
   display: inline-flex;
   align-items: center;

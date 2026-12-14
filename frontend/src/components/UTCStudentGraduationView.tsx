@@ -1796,7 +1796,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
 
       {/* GĐ5: Task Board & nhật ký hướng dẫn */}
       {activeTab === 'supervision' && (
-        <div className="space-y-6">
+        <div className="space-y-6 utc-task-board-section">
           {/* Header */}
           <div className="utc-graduation-card space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
