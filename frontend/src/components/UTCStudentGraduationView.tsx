@@ -2275,12 +2275,6 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
             )}
           </div>
 
-          {/* Tiện ích mở rộng: Quản lý phiên bản nộp bài & Đồng bộ lịch cá nhân */}
-          {projectData?.id && (
-            <div className="grid gap-6 lg:grid-cols-2">
-              <SubmissionVersionsPanel projectId={projectData.id} canUpload />
-            </div>
-          )}
         </div>
       )}
 
