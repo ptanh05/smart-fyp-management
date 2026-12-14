@@ -338,6 +338,9 @@ class SecureMediaDownloadView(APIView):
                 os.path.abspath(os.path.join(settings.MEDIA_ROOT, "task_deliverables", base_name)),
                 os.path.abspath(os.path.join(settings.BASE_DIR, "media", "task_deliverables", base_name)),
                 os.path.abspath(os.path.join(settings.BASE_DIR, "task_deliverables", base_name)),
+                os.path.abspath(os.path.join(settings.MEDIA_ROOT, "weekly_reports", base_name)),
+                os.path.abspath(os.path.join(settings.BASE_DIR, "media", "weekly_reports", base_name)),
+                os.path.abspath(os.path.join(settings.BASE_DIR, "weekly_reports", base_name)),
             ]
             for cand in candidate_paths:
                 if os.path.exists(cand) and os.path.isfile(cand):

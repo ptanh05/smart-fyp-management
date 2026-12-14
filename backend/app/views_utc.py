@@ -5643,11 +5643,24 @@ class StudentDeferralRequestAPIView(APIView):
             else:
                 return Response({"detail": "Chưa có đồ án hoặc đợt hợp lệ để xin bảo lưu."}, status=status.HTTP_400_BAD_REQUEST)
 
-        reason = (request.data.get("reason", "") or request.data.get("reason_details", "")).strip()
+        reason_category = (request.data.get("reason_category") or "").strip().upper()
+        raw_reason = (request.data.get("reason", "") or request.data.get("reason_details", "")).strip()
         evidence_file = request.FILES.get("evidence_file")
 
-        if not reason:
+        if not raw_reason:
             return Response({"detail": "Vui lòng nhập lý do xin bảo lưu đồ án."}, status=status.HTTP_400_BAD_REQUEST)
+
+        category_labels = {
+            "ACADEMIC": "Học vụ",
+            "HEALTH": "Sức khỏe",
+            "FINANCIAL": "Tài chính",
+            "PERSONAL": "Cá nhân khác",
+        }
+        cat_label = category_labels.get(reason_category)
+        if cat_label and not raw_reason.startswith(f"[{cat_label}]"):
+            reason = f"[{cat_label}] {raw_reason}"
+        else:
+            reason = raw_reason
 
         if evidence_file:
             try:
@@ -5656,16 +5669,52 @@ class StudentDeferralRequestAPIView(APIView):
                 err_msg = getattr(e, "detail", str(e))
                 return Response({"evidence_file": [str(err_msg)]}, status=status.HTTP_400_BAD_REQUEST)
 
-        deferral = ThesisDeferralRequest.objects.create(
-            project=project,
-            student=student,
-            reason=reason,
-            evidence_file=evidence_file,
-            status="PENDING",
-        )
-        if project.deferral_status in (None, "", "NONE"):
-            project.deferral_status = "REQUESTED"
-            project.save(update_fields=["deferral_status"])
+        with transaction.atomic():
+            deferral = ThesisDeferralRequest.objects.create(
+                project=project,
+                student=student,
+                reason=reason,
+                evidence_file=evidence_file,
+                status="PENDING",
+            )
+            if project.deferral_status != "APPROVED":
+                project.deferral_status = "REQUESTED"
+                project.deferral_reason = reason
+                project.save(update_fields=["deferral_status", "deferral_reason"])
+
+        # Gửi thông báo cho GVHD và các tài khoản Khoa/Admin để nắm bắt đơn bảo lưu mới
+        try:
+            student_name = student.user.get_full_name() or student.user.username
+            recipients = []
+            if project.supervisor and getattr(project.supervisor, "user", None):
+                recipients.append((project.supervisor.user, "/supervisor/dashboard?tab=utc_graduation&subtab=deferrals"))
+            admin_users = CustomUser.objects.filter(
+                is_active=True
+            ).filter(
+                Q(user_type__in=["admin", "academic_staff"]) | Q(is_superuser=True) | Q(is_staff=True)
+            ).distinct()
+            for admin_user in admin_users:
+                recipients.append((admin_user, "/defense?tab=deferral"))
+
+            seen_uids = set()
+            notifications_to_create = []
+            for recipient, action_url in recipients:
+                if recipient.id in seen_uids or recipient.id == user.id:
+                    continue
+                seen_uids.add(recipient.id)
+                notifications_to_create.append(
+                    Notification(
+                        user=recipient,
+                        title=f"[Đơn xin bảo lưu mới] {student_name} ({student.registration_no})",
+                        message=f"Sinh viên {student_name} ({student.registration_no}) đã gửi đơn xin bảo lưu đồ án. Lý do: {reason}",
+                        notification_type="general",
+                        action_url=action_url,
+                    )
+                )
+            if notifications_to_create:
+                Notification.objects.bulk_create(notifications_to_create)
+        except Exception:
+            pass
 
         return Response({
             "success": True,

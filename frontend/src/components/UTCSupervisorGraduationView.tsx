@@ -23,6 +23,48 @@ import { API_BASE_URL as API_BASE } from '../services/api';
 
 export type SupervisorGradTab = 'students' | 'survey' | 'outlines' | 'weekly' | 'supervision' | 'eval' | 'council_defense' | 'reviewer_schedule' | 'reviewer' | 'deferrals';
 
+type WeeklyRatingValue = 'GOOD' | 'ACCEPTABLE' | 'LATE' | 'UNSATISFACTORY';
+
+const VALID_WEEKLY_RATINGS: ReadonlySet<string> = new Set([
+  'GOOD',
+  'ACCEPTABLE',
+  'LATE',
+  'UNSATISFACTORY',
+]);
+
+const extractAttachmentFileName = (fileUrl?: string | null): string => {
+  if (!fileUrl) return 'Tệp đính kèm';
+  const raw = fileUrl.split('/').pop()?.split('?')[0] || 'Tệp đính kèm';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+};
+
+const formatDateTimeVN = (iso?: string | null): string => {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return formatDateVN(iso);
+  const time = date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+  return `${formatDateVN(date)} ${time}`;
+};
+
+const getWeeklyRatingBadgeClass = (rating?: string): string => {
+  switch (rating) {
+    case 'GOOD':
+      return 'bg-emerald-50 text-emerald-800 border-emerald-300';
+    case 'ACCEPTABLE':
+      return 'bg-blue-50 text-blue-800 border-blue-300';
+    case 'LATE':
+      return 'bg-amber-50 text-amber-800 border-amber-300';
+    case 'UNSATISFACTORY':
+      return 'bg-rose-50 text-rose-800 border-rose-300';
+    default:
+      return 'bg-white text-slate-700 border-slate-200';
+  }
+};
+
 const SUPERVISOR_TAB_STAGES: Partial<Record<SupervisorGradTab, number>> = {
   students: 1,
   survey: 2,
@@ -248,9 +290,29 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
 
   // Weekly Feedback Modal
   const [selectedReport, setSelectedReport] = useState<any>(null);
-  const [weeklyRating, setWeeklyRating] = useState<'GOOD' | 'ACCEPTABLE' | 'LATE' | 'UNSATISFACTORY'>('GOOD');
+  const [selectedReportProject, setSelectedReportProject] = useState<any>(null);
+  const [weeklyRating, setWeeklyRating] = useState<WeeklyRatingValue>('GOOD');
   const [weeklyFeedback, setWeeklyFeedback] = useState('');
   const [showWeeklyModal, setShowWeeklyModal] = useState(false);
+
+  const openWeeklyReviewModal = (report: any, project: any) => {
+    setSelectedReport(report);
+    setSelectedReportProject(project);
+    const initialRating: WeeklyRatingValue = VALID_WEEKLY_RATINGS.has(report?.supervisor_rating)
+      ? (report.supervisor_rating as WeeklyRatingValue)
+      : 'GOOD';
+    setWeeklyRating(initialRating);
+    setWeeklyFeedback(report?.supervisor_feedback || '');
+    setShowWeeklyModal(true);
+  };
+
+  const handleDownloadWeeklyFile = async (fileUrl: string, fileName: string) => {
+    try {
+      await apiService.downloadFile(fileUrl, fileName);
+    } catch (err: any) {
+      notifyError('Lỗi tải tệp đính kèm', err);
+    }
+  };
 
   // Supervisor Defense Evaluation Modal
   const [showEvalModal, setShowEvalModal] = useState(false);
@@ -348,10 +410,18 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
     isDirty: Boolean(outlineComments.trim()),
   });
 
+  const initialWeeklyRating: WeeklyRatingValue = VALID_WEEKLY_RATINGS.has(selectedReport?.supervisor_rating)
+    ? (selectedReport.supervisor_rating as WeeklyRatingValue)
+    : 'GOOD';
+
   const weeklyGuard = useModalGuard({
-    isOpen: showWeeklyModal,
+    isOpen: showWeeklyModal && !viewerOpen,
     onClose: () => setShowWeeklyModal(false),
-    isDirty: Boolean(weeklyFeedback.trim()),
+    isDirty: Boolean(
+      selectedReport &&
+        (weeklyFeedback.trim() !== (selectedReport.supervisor_feedback || '').trim() ||
+          weeklyRating !== initialWeeklyRating)
+    ),
   });
 
   const evalGuard = useModalGuard({
@@ -1563,43 +1633,169 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
           <div className="space-y-4">
             {stage5Projects.map((p) => (
               <div key={p.id} className="p-4 rounded-xl bg-white border border-slate-200 shadow-sm hover:border-[#2D469E] hover:shadow-md transition space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <div>
-                    <span className="font-bold text-sm text-slate-900">{p.student_name}</span>
-                    <span className="text-xs text-slate-500 ml-2">({p.student_reg_no})</span>
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-2.5">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-sm text-slate-900">{p.student_name}</span>
+                      <span className="font-mono text-xs text-slate-500">({p.student_reg_no})</span>
+                      {p.student_class && (
+                        <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
+                          {p.student_class}
+                        </span>
+                      )}
+                      {p.topic_category_name && (
+                        <span className="text-[11px] px-2 py-0.5 rounded bg-[#EEF3FB] text-[#2D469E] border border-[#B9D1F8] font-semibold">
+                          {p.topic_category_name}
+                        </span>
+                      )}
+                    </div>
+                    {p.topic_title_vi && (
+                      <p className="text-xs text-slate-700">
+                        <b className="text-slate-800">Đề tài:</b> {p.topic_title_vi}
+                      </p>
+                    )}
+                    {p.topic_title_en && p.topic_title_en !== p.topic_title_vi && (
+                      <p className="text-[11px] text-slate-500 italic">{p.topic_title_en}</p>
+                    )}
                   </div>
-                  <span className="text-xs font-semibold text-slate-500">Đã nộp: <b className="text-[#2D469E]">{p.weekly_reports?.length || 0}</b> / 15 tuần</span>
+                  <span className="text-xs font-semibold text-slate-500 whitespace-nowrap">
+                    Đã nộp: <b className="text-[#2D469E]">{p.weekly_reports?.length || 0}</b> / 15 tuần
+                  </span>
                 </div>
 
                 {p.weekly_reports?.length === 0 ? (
                   <p className="text-xs text-slate-400 italic">Sinh viên chưa nộp báo cáo tuần nào.</p>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {p.weekly_reports?.map((r: any) => (
-                      <div key={r.id} className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1.5 hover:border-[#2D469E] transition">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-[#2D469E]">Tuần {r.week_number}</span>
-                          <span className="px-2 py-0.5 rounded bg-white text-slate-700 border border-slate-200 font-bold">
-                            {r.supervisor_rating_display || r.supervisor_rating}
-                          </span>
-                        </div>
-                        <p className="text-slate-700 line-clamp-2">{r.summary_content}</p>
-                        {r.supervisor_feedback && (
-                          <p className="text-emerald-700 italic font-medium">Nhận xét: {r.supervisor_feedback}</p>
-                        )}
-                        <button
-                          onClick={() => {
-                            setSelectedReport(r);
-                            setWeeklyFeedback(r.supervisor_feedback || '');
-                            setShowWeeklyModal(true);
-                          }}
-                          className="utc-weekly-review-btn"
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                    {p.weekly_reports?.map((r: any) => {
+                      const gitUrl = r.git_commit_link ? safeExternalUrl(r.git_commit_link) : '';
+                      const attachedFileName = r.attached_file ? extractAttachmentFileName(r.attached_file) : '';
+                      return (
+                        <div
+                          key={r.id}
+                          className="utc-weekly-card p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2.5 hover:border-[#2D469E] transition flex flex-col justify-between"
                         >
-                          <span className="utc-weekly-review-btn__icon" aria-hidden="true">✎</span>
-                          <span>Đánh giá / Sửa nhận xét</span>
-                        </button>
-                      </div>
-                    ))}
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-sm text-[#2D469E]">Tuần {r.week_number}</span>
+                                {r.submitted_at && (
+                                  <span className="text-[11px] text-slate-500">
+                                    • Nộp lúc {formatDateTimeVN(r.submitted_at)}
+                                  </span>
+                                )}
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded border font-bold text-[11px] ${getWeeklyRatingBadgeClass(
+                                  r.supervisor_rating
+                                )}`}
+                              >
+                                {r.supervisor_rating_display || r.supervisor_rating}
+                              </span>
+                            </div>
+
+                            <div className="utc-weekly-field">
+                              <span className="utc-weekly-field__label">📝 Tóm tắt công việc đã làm</span>
+                              <p className="text-slate-700 whitespace-pre-wrap break-words leading-relaxed">
+                                {r.summary_content || '—'}
+                              </p>
+                            </div>
+
+                            <div className="utc-weekly-field">
+                              <span className="utc-weekly-field__label">📅 Kế hoạch tuần tiếp theo</span>
+                              {r.planned_tasks?.trim() ? (
+                                <p className="text-slate-700 whitespace-pre-wrap break-words leading-relaxed">
+                                  {r.planned_tasks}
+                                </p>
+                              ) : (
+                                <p className="text-slate-400 italic">Chưa cập nhật</p>
+                              )}
+                            </div>
+
+                            <div className="utc-weekly-field">
+                              <span className="utc-weekly-field__label">🔗 Link GitHub / GitLab commit</span>
+                              {gitUrl ? (
+                                <a
+                                  href={gitUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[#2D469E] underline font-semibold hover:text-blue-700 break-all inline-flex items-center gap-1"
+                                >
+                                  <span>{r.git_commit_link}</span>
+                                  <span aria-hidden="true">↗</span>
+                                </a>
+                              ) : (
+                                <p className="text-slate-400 italic">Chưa đính kèm</p>
+                              )}
+                            </div>
+
+                            <div className="utc-weekly-field">
+                              <span className="utc-weekly-field__label">📎 File bản nháp dự án</span>
+                              {r.attached_file ? (
+                                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                                  <span
+                                    className="text-slate-700 font-medium break-all"
+                                    title={attachedFileName}
+                                  >
+                                    📄 {attachedFileName}
+                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleOpenViewer(
+                                          r.attached_file,
+                                          attachedFileName,
+                                          `Báo cáo Tuần ${r.week_number}`
+                                        )
+                                      }
+                                      className="text-[#2D469E] font-bold hover:text-blue-700 flex items-center gap-1 cursor-pointer bg-blue-50 px-2 py-0.5 rounded border border-blue-200 transition"
+                                    >
+                                      <span>👁 Xem file</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDownloadWeeklyFile(r.attached_file, attachedFileName)}
+                                      className="text-slate-700 hover:text-slate-900 font-semibold flex items-center gap-1 cursor-pointer bg-white px-2 py-0.5 rounded border border-slate-200 transition"
+                                      title="Tải file về máy"
+                                    >
+                                      <span>⬇ Tải về</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="text-slate-400 italic">Không có file đính kèm</p>
+                              )}
+                            </div>
+
+                            {r.supervisor_feedback && (
+                              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 space-y-0.5">
+                                <div className="flex flex-wrap items-center justify-between gap-1">
+                                  <span className="font-bold">💬 Nhận xét của GVHD</span>
+                                  {r.reviewed_at && (
+                                    <span className="text-[10px] opacity-80">
+                                      {formatDateTimeVN(r.reviewed_at)}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="whitespace-pre-wrap break-words">{r.supervisor_feedback}</p>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() => openWeeklyReviewModal(r, p)}
+                              className="utc-weekly-review-btn"
+                            >
+                              <span className="utc-weekly-review-btn__icon" aria-hidden="true">✎</span>
+                              <span>Đánh giá / Sửa nhận xét</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -2142,21 +2338,145 @@ export const UTCSupervisorGraduationView: React.FC<UTCSupervisorGraduationViewPr
       )}
 
       {/* Modal Weekly Feedback */}
-      {showWeeklyModal && (
+      {showWeeklyModal && selectedReport && (
         <div
           className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fadeIn"
           onClick={weeklyGuard.handleOverlayClick}
         >
-          <div className="bg-white border border-slate-200 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-md w-full shadow-2xl space-y-4">
-            <div className="border-b border-slate-200 pb-3">
-              <h3 className="text-base font-bold text-slate-900">Đánh giá Báo cáo Tuần {selectedReport?.week_number}</h3>
+          <div
+            className="bg-white border border-slate-200 border-t-4 border-t-[#2D469E] p-6 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div className="space-y-1 min-w-0">
+                <h3 className="text-base font-bold text-slate-900">
+                  Đánh giá Báo cáo Tuần {selectedReport.week_number}
+                </h3>
+                {selectedReportProject && (
+                  <div className="space-y-0.5">
+                    <p className="text-xs text-slate-600">
+                      <b className="text-slate-800">{selectedReportProject.student_name}</b>
+                      <span className="font-mono ml-1.5">({selectedReportProject.student_reg_no})</span>
+                      {selectedReportProject.student_class && (
+                        <span className="ml-1.5 text-slate-500">• {selectedReportProject.student_class}</span>
+                      )}
+                    </p>
+                    {selectedReportProject.topic_title_vi && (
+                      <p className="text-xs text-slate-600">
+                        <b className="text-slate-800">Đề tài:</b> {selectedReportProject.topic_title_vi}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={weeklyGuard.requestClose}
+                className="text-slate-400 hover:text-slate-700 text-lg leading-none px-1.5 py-1 rounded"
+                title="Đóng"
+                aria-label="Đóng"
+              >
+                ✕
+              </button>
             </div>
+
+            {/* Chi tiết toàn bộ nội dung sinh viên đã nộp */}
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
+                <span className="font-bold text-[#2D469E] uppercase tracking-wide text-[11px]">
+                  📋 Thông tin báo cáo sinh viên đã nộp
+                </span>
+                {selectedReport.submitted_at && (
+                  <span className="text-[11px] text-slate-500">
+                    Nộp lúc: <b>{formatDateTimeVN(selectedReport.submitted_at)}</b>
+                  </span>
+                )}
+              </div>
+
+              <div className="utc-weekly-field">
+                <span className="utc-weekly-field__label">📝 Tóm tắt công việc đã làm</span>
+                <p className="text-slate-800 whitespace-pre-wrap break-words leading-relaxed">
+                  {selectedReport.summary_content || '—'}
+                </p>
+              </div>
+
+              <div className="utc-weekly-field">
+                <span className="utc-weekly-field__label">📅 Kế hoạch tuần tiếp theo</span>
+                {selectedReport.planned_tasks?.trim() ? (
+                  <p className="text-slate-800 whitespace-pre-wrap break-words leading-relaxed">
+                    {selectedReport.planned_tasks}
+                  </p>
+                ) : (
+                  <p className="text-slate-400 italic">Sinh viên chưa nhập kế hoạch tuần tiếp theo</p>
+                )}
+              </div>
+
+              <div className="utc-weekly-field">
+                <span className="utc-weekly-field__label">🔗 Link GitHub / GitLab commit</span>
+                {selectedReport.git_commit_link && safeExternalUrl(selectedReport.git_commit_link) ? (
+                  <a
+                    href={safeExternalUrl(selectedReport.git_commit_link)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[#2D469E] underline font-semibold hover:text-blue-700 break-all inline-flex items-center gap-1"
+                  >
+                    <span>{selectedReport.git_commit_link}</span>
+                    <span aria-hidden="true">↗</span>
+                  </a>
+                ) : (
+                  <p className="text-slate-400 italic">Sinh viên chưa đính kèm link GitHub / GitLab</p>
+                )}
+              </div>
+
+              <div className="utc-weekly-field">
+                <span className="utc-weekly-field__label">📎 File bản nháp của dự án</span>
+                {selectedReport.attached_file ? (
+                  (() => {
+                    const modalFileName = extractAttachmentFileName(selectedReport.attached_file);
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-slate-200">
+                        <span className="text-slate-800 font-semibold break-all" title={modalFileName}>
+                          📄 {modalFileName}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenViewer(
+                                selectedReport.attached_file,
+                                modalFileName,
+                                `Báo cáo Tuần ${selectedReport.week_number}`
+                              )
+                            }
+                            className="text-[#2D469E] font-bold hover:text-blue-700 flex items-center gap-1 cursor-pointer bg-blue-50 px-2.5 py-1 rounded border border-blue-200 transition"
+                          >
+                            <span>👁 Xem file</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDownloadWeeklyFile(selectedReport.attached_file, modalFileName)
+                            }
+                            className="text-slate-700 hover:text-slate-900 font-semibold flex items-center gap-1 cursor-pointer bg-slate-100 px-2.5 py-1 rounded border border-slate-200 transition"
+                          >
+                            <span>⬇ Tải về</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <p className="text-slate-400 italic">Không có file đính kèm</p>
+                )}
+              </div>
+            </div>
+
             <form onSubmit={handleFeedbackWeekly} className="space-y-3.5">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Xếp loại tuần</label>
                 <select
                   value={weeklyRating}
-                  onChange={(e) => setWeeklyRating(e.target.value as any)}
+                  onChange={(e) => setWeeklyRating(e.target.value as WeeklyRatingValue)}
                   className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-xs focus:outline-none focus:border-[#2D469E]"
                 >
                   <option value="GOOD">Tốt / Đạt tiến độ</option>

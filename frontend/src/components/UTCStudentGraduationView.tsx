@@ -53,14 +53,16 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerUrl, setViewerUrl] = useState('');
   const [viewerTitle, setViewerTitle] = useState('');
+  const [viewerType, setViewerType] = useState('Đề cương ĐATN');
 
-  const handleOpenViewer = (url: string, title?: string) => {
+  const handleOpenViewer = (url: string, title?: string, type?: string) => {
     if (!url) {
-      notify.warning('Không tìm thấy đường dẫn tệp đề cương.');
+      notify.warning('Không tìm thấy đường dẫn tệp tài liệu.');
       return;
     }
     setViewerUrl(url);
     setViewerTitle(title || 'Xem tệp Đề cương ĐATN');
+    setViewerType(type || 'Đề cương ĐATN');
     setViewerOpen(true);
   };
 
@@ -228,6 +230,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
   const [weekTasks, setWeekTasks] = useState('');
   const [weekGit, setWeekGit] = useState('');
   const [weekFile, setWeekFile] = useState<File | null>(null);
+  const weekFileInputRef = useRef<HTMLInputElement | null>(null);
   const [reportSubmitting, setReportSubmitting] = useState(false);
 
   // Supervision Meeting Logs & Interactive Task Board Data
@@ -551,6 +554,9 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
       setWeekTasks('');
       setWeekGit('');
       setWeekFile(null);
+      if (weekFileInputRef.current) {
+        weekFileInputRef.current.value = '';
+      }
       fetchData();
     } catch (err: any) {
       const errorData = err.response?.data;
@@ -558,6 +564,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
         errorData?.detail ||
         errorData?.message ||
         errorData?.summary_content?.[0] ||
+        errorData?.attached_file?.[0] ||
         errorData?.week_number?.[0] ||
         err.message ||
         'Không thể nộp báo cáo tuần.';
@@ -1655,6 +1662,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1">Đính kèm file bản nháp của dự án (nếu có)</label>
                 <input
+                  ref={weekFileInputRef}
                   type="file"
                   onChange={(e) => setWeekFile(e.target.files?.[0] || null)}
                   className="utc-form-input file:mr-2 file:py-0.5 file:px-2 file:rounded file:border-0 file:text-xs file:bg-blue-50 file:text-[#2D469E] file:font-semibold"
@@ -1691,48 +1699,95 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
               </div>
             ) : (
               <div className="space-y-3 max-h-[500px] overflow-y-auto">
-                {weeklyReports.map((r) => (
-                  <div key={r.id} className="utc-weekly-report-card space-y-2 text-xs">
-                    <div className="flex items-center justify-between pb-2 border-b border-blue-900/30">
-                      <span className="font-bold text-sm text-[#2D469E]">Tuần {r.week_number}</span>
-                      <span className={`px-2.5 py-0.5 rounded font-semibold text-[11px] border ${
-                        r.supervisor_rating === 'GOOD' ? 'bg-emerald-50 text-emerald-800 border-emerald-300 font-bold' :
-                        r.supervisor_rating === 'ACCEPTABLE' ? 'bg-blue-50 text-blue-800 border-blue-300 font-bold' :
-                        r.supervisor_rating === 'LATE' ? 'bg-amber-50 text-amber-800 border-amber-300 font-bold' :
-                        r.supervisor_rating === 'UNSATISFACTORY' ? 'bg-rose-50 text-rose-800 border-rose-300 font-bold' :
-                        'bg-slate-100 text-slate-700 border-slate-300'
-                      }`}>
-                        {r.supervisor_rating_display || r.supervisor_rating}
-                      </span>
-                    </div>
-
-                    <p className="text-slate-200"><b>Nội dung:</b> {r.summary_content}</p>
-                    {r.planned_tasks && <p className="text-slate-400"><b>Kế hoạch:</b> {r.planned_tasks}</p>}
-                    {r.git_commit_link && (
-                      <p className="text-slate-400">
-                        <b>Git:</b>{' '}
-                        <a href={safeExternalUrl(r.git_commit_link)} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline">
-                          {r.git_commit_link}
-                        </a>
-                      </p>
-                    )}
-
-                    {r.supervisor_feedback && (
-                      <div
-                        className={`utc-weekly-feedback-box mt-2 p-2.5 rounded-lg border ${
-                          r.supervisor_rating === 'UNSATISFACTORY'
-                            ? 'is-danger'
-                            : r.supervisor_rating === 'LATE'
-                            ? 'is-warning'
-                            : ''
-                        }`}
-                      >
-                        <span className="utc-weekly-feedback-label">Nhận xét GVHD:</span>{' '}
-                        <span className="utc-weekly-feedback-text">{r.supervisor_feedback}</span>
+                {weeklyReports.map((r) => {
+                  const attachedFileName = r.attached_file
+                    ? (() => {
+                        const raw = String(r.attached_file).split('/').pop()?.split('?')[0] || 'Tệp đính kèm';
+                        try {
+                          return decodeURIComponent(raw);
+                        } catch {
+                          return raw;
+                        }
+                      })()
+                    : '';
+                  return (
+                    <div key={r.id} className="utc-weekly-report-card space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-blue-900/30">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-sm text-[#2D469E]">Tuần {r.week_number}</span>
+                          {r.submitted_at && (
+                            <span className="text-[11px] text-slate-400">
+                              • Nộp ngày {formatDateVN(r.submitted_at)}
+                            </span>
+                          )}
+                        </div>
+                        <span className={`px-2.5 py-0.5 rounded font-semibold text-[11px] border ${
+                          r.supervisor_rating === 'GOOD' ? 'bg-emerald-50 text-emerald-800 border-emerald-300 font-bold' :
+                          r.supervisor_rating === 'ACCEPTABLE' ? 'bg-blue-50 text-blue-800 border-blue-300 font-bold' :
+                          r.supervisor_rating === 'LATE' ? 'bg-amber-50 text-amber-800 border-amber-300 font-bold' :
+                          r.supervisor_rating === 'UNSATISFACTORY' ? 'bg-rose-50 text-rose-800 border-rose-300 font-bold' :
+                          'bg-slate-100 text-slate-700 border-slate-300'
+                        }`}>
+                          {r.supervisor_rating_display || r.supervisor_rating}
+                        </span>
                       </div>
-                    )}
-                  </div>
-                ))}
+
+                      <p className="text-slate-200 whitespace-pre-wrap break-words"><b>Nội dung:</b> {r.summary_content}</p>
+                      {r.planned_tasks && (
+                        <p className="text-slate-400 whitespace-pre-wrap break-words"><b>Kế hoạch:</b> {r.planned_tasks}</p>
+                      )}
+                      {r.git_commit_link && (
+                        <p className="text-slate-400 break-all">
+                          <b>Git:</b>{' '}
+                          <a href={safeExternalUrl(r.git_commit_link)} target="_blank" rel="noreferrer" className="text-blue-400 hover:underline">
+                            {r.git_commit_link}
+                          </a>
+                        </p>
+                      )}
+                      {r.attached_file && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-slate-400">
+                          <b>Tệp đính kèm:</b>
+                          <span className="break-all">📄 {attachedFileName}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenViewer(r.attached_file, attachedFileName, `Báo cáo Tuần ${r.week_number}`)
+                            }
+                            className="text-[#2D469E] font-bold hover:underline bg-blue-50 px-2 py-0.5 rounded border border-blue-200 cursor-pointer"
+                          >
+                            👁 Xem file
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              apiService.downloadFile(r.attached_file, attachedFileName).catch((err: any) => {
+                                notifyError('Lỗi tải tệp đính kèm', err);
+                              })
+                            }
+                            className="text-slate-600 hover:text-slate-900 font-semibold bg-slate-100 px-2 py-0.5 rounded border border-slate-200 cursor-pointer"
+                          >
+                            ⬇ Tải về
+                          </button>
+                        </div>
+                      )}
+
+                      {r.supervisor_feedback && (
+                        <div
+                          className={`utc-weekly-feedback-box mt-2 p-2.5 rounded-lg border ${
+                            r.supervisor_rating === 'UNSATISFACTORY'
+                              ? 'is-danger'
+                              : r.supervisor_rating === 'LATE'
+                              ? 'is-warning'
+                              : ''
+                          }`}
+                        >
+                          <span className="utc-weekly-feedback-label">Nhận xét GVHD:</span>{' '}
+                          <span className="utc-weekly-feedback-text">{r.supervisor_feedback}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -2718,7 +2773,7 @@ export const UTCStudentGraduationView: React.FC<UTCStudentGraduationViewProps> =
         onClose={() => setViewerOpen(false)}
         title={viewerTitle}
         documentUrl={viewerUrl}
-        documentType="Đề cương ĐATN"
+        documentType={viewerType}
       />
     </div>
   );
