@@ -5496,29 +5496,37 @@ class CouncilMinutesPdfExportAPIView(APIView):
             response["Content-Disposition"] = f'attachment; filename="bien_ban_hd_{council.id}.pdf"'
             return response
 
-        font_name = "Helvetica"
-        if os.path.exists("C:\\Windows\\Fonts\\arial.ttf"):
-            try:
-                pdfmetrics.registerFont(TTFont("Arial", "C:\\Windows\\Fonts\\arial.ttf"))
-                font_name = "Arial"
-            except Exception:
-                pass
+        # Always embed a Unicode font shipped with the application. Production
+        # runs on Linux/Render, where C:\\Windows\\Fonts\\arial.ttf does not
+        # exist; falling back to Helvetica replaces Vietnamese glyphs with
+        # black squares in the exported minutes.
+        font_name = "UTCDejaVuSans"
+        font_bold = "UTCDejaVuSans-Bold"
+        font_dir = os.path.join(os.path.dirname(__file__), "fonts")
+        try:
+            pdfmetrics.registerFont(TTFont(font_name, os.path.join(font_dir, "DejaVuSans.ttf")))
+            pdfmetrics.registerFont(TTFont(font_bold, os.path.join(font_dir, "DejaVuSans-Bold.ttf")))
+        except Exception:
+            # Defensive fallback for an incomplete deployment. The bundled
+            # font files are part of the repository and should always exist.
+            font_name = "Helvetica"
+            font_bold = "Helvetica-Bold"
 
         buffer = io.BytesIO()
         p = canvas.Canvas(buffer, pagesize=A4)
         width, height = A4
 
         # Header
-        p.setFont(font_name, 11)
+        p.setFont(font_bold, 10)
         p.drawString(50, height - 50, "BỘ GIÁO DỤC VÀ ĐÀO TẠO")
         p.drawString(50, height - 68, "TRƯỜNG ĐH GIAO THÔNG VẬN TẢI")
         p.drawString(width - 240, height - 50, "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM")
         p.drawString(width - 200, height - 68, "Độc lập - Tự do - Hạnh phúc")
 
-        p.setFont(font_name, 15)
+        p.setFont(font_bold, 14)
         p.drawCentredString(width / 2, height - 110, f"BIÊN BẢN HỌP HỘI ĐỒNG BẢO VỆ ĐỒ ÁN TỐT NGHIỆP #{council.council_number}")
 
-        p.setFont(font_name, 10)
+        p.setFont(font_name, 9)
         y = height - 140
         session_time_disp = council.get_session_time_display()
         p.drawString(50, y, f"Hội đồng: {council.council_name} | Phòng: {council.defense_room or 'TBA'} | Ngày: {council.session_date or 'TBA'} ({session_time_disp})")
